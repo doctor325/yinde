@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="820" viewBox="0 0 1200 820" role="img" aria-label="引得检索架构：语料、索引、检索、证据、本地生成五层">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#315c4e"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="820" fill="#fbfaf6"/>
+
+  <text x="64" y="52" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="12" letter-spacing="4" fill="#527565">RETRIEVAL ARCHITECTURE</text>
+  <text x="64" y="92" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="30" font-weight="700" fill="#252c28">从语料到出处，每一层都可回查</text>
+  <text x="64" y="122" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="14" fill="#646c65">检索、证据包与本地问答全部在本机完成；不把语料发到云端。</text>
+
+  <rect x="928" y="60" width="208" height="34" rx="17" fill="#eef1ea" stroke="#c9d3c7"/>
+  <text x="1032" y="82" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="13" fill="#315c4e" text-anchor="middle">本机运行 · 不上传语料</text>
+
+  <!-- 语料 -->
+  <rect x="64" y="150" width="82" height="76" rx="8" fill="#e7ece4"/>
+  <text x="105" y="194" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="17" fill="#315c4e" text-anchor="middle">语料</text>
+  <rect x="180" y="150" width="250" height="76" rx="10" fill="#fffdf7" stroke="#ddd5c5"/>
+  <text x="204" y="181" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="18" font-weight="700" fill="#252c28">维基文库标点本</text>
+  <text x="204" y="207" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="13" fill="#646c65">二十四史 · 3309 个页面</text>
+  <rect x="460" y="150" width="250" height="76" rx="10" fill="#fffdf7" stroke="#ddd5c5"/>
+  <text x="484" y="181" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="18" font-weight="700" fill="#252c28">Kanripo 原典</text>
+  <text x="484" y="207" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="13" fill="#646c65">24 部正史 + 4 部先秦文献</text>
+  <rect x="740" y="150" width="300" height="76" rx="10" fill="#fffdf7" stroke="#ddd5c5"/>
+  <text x="764" y="181" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="18" font-weight="700" fill="#252c28">自建语义索引</text>
+  <text x="764" y="207" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="13" fill="#646c65">bge-small-zh · ONNX · 本地</text>
+
+  <line x1="600" y1="226" x2="600" y2="246" stroke="#315c4e" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- 索引 -->
+  <rect x="64" y="250" width="82" height="76" rx="8" fill="#e7ece4"/>
+  <text x="105" y="294" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="17" fill="#315c4e" text-anchor="middle">索引</text>
+  <rect x="180" y="250" width="250" height="76" rx="10" fill="#fffdf7" stroke="#ddd5c5"/>
+  <text x="204" y="281" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="18" font-weight="700" fill="#252c28">SQLite FTS5</text>
+  <text x="204" y="307" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="13" fill="#646c65">trigram / bigram / LIKE</text>
+  <rect x="460" y="250" width="250" height="76" rx="10" fill="#fffdf7" stroke="#ddd5c5"/>
+  <text x="484" y="281" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="18" font-weight="700" fill="#252c28">原文块与句读单元</text>
+  <text x="484" y="307" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="13" fill="#646c65">字符偏移 · 来源哈希</text>
+  <rect x="740" y="250" width="300" height="76" rx="10" fill="#fffdf7" stroke="#ddd5c5"/>
+  <text x="764" y="281" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="18" font-weight="700" fill="#252c28">篇章目录与别名</text>
+  <text x="764" y="307" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="13" fill="#646c65">TOC · 书名 / 篇名解析</text>
+
+  <line x1="600" y1="326" x2="600" y2="346" stroke="#315c4e" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- 检索 -->
+  <rect x="64" y="350" width="82" height="110" rx="8" fill="#e7ece4"/>
+  <text x="105" y="410" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="17" fill="#315c4e" text-anchor="middle">检索</text>
+  <rect x="180" y="350" width="860" height="110" rx="12" fill="#eef1ea" stroke="#b9c8bb"/>
+  <text x="204" y="380" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="18" font-weight="700" fill="#252c28">五路候选，合并后再排序</text>
+  <g font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="15" fill="#252c28" text-anchor="middle">
+    <rect x="204" y="396" width="150" height="40" rx="8" fill="#fffdf7" stroke="#c6d1c5"/>
+    <text x="279" y="422">词面检索</text>
+    <rect x="366" y="396" width="150" height="40" rx="8" fill="#f1ecf5" stroke="#cbbfd6"/>
+    <text x="441" y="422" fill="#6d4a86">语义检索</text>
+    <rect x="528" y="396" width="150" height="40" rx="8" fill="#fffdf7" stroke="#c6d1c5"/>
+    <text x="603" y="422">关系线索</text>
+    <rect x="690" y="396" width="150" height="40" rx="8" fill="#fffdf7" stroke="#c6d1c5"/>
+    <text x="765" y="422">明示篇章</text>
+    <rect x="852" y="396" width="164" height="40" rx="8" fill="#faf1df" stroke="#d8c39a"/>
+    <text x="934" y="422" fill="#8a6420">引文旁证</text>
+  </g>
+  <text x="204" y="452" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="13" fill="#646c65">每个候选都带通道标记与来源定位；不另造没有出处的相关性。</text>
+
+  <line x1="600" y1="460" x2="600" y2="480" stroke="#315c4e" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- 证据 -->
+  <rect x="64" y="484" width="82" height="82" rx="8" fill="#e7ece4"/>
+  <text x="105" y="530" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="17" fill="#315c4e" text-anchor="middle">证据</text>
+  <rect x="180" y="484" width="400" height="82" rx="10" fill="#fff8e6" stroke="#dcc59a"/>
+  <text x="204" y="515" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="18" font-weight="700" fill="#252c28">证据包 top 5</text>
+  <text x="204" y="541" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="13" fill="#646c65">句读展开 · 有界节选 · 原文切片校验</text>
+  <rect x="620" y="484" width="420" height="82" rx="10" fill="#fff8e6" stroke="#dcc59a"/>
+  <text x="644" y="515" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="18" font-weight="700" fill="#252c28">引用核验</text>
+  <text x="644" y="541" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="13" fill="#646c65">来源 SHA-256 · oldid · 行内偏移</text>
+
+  <line x1="600" y1="566" x2="600" y2="586" stroke="#315c4e" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- 生成 -->
+  <rect x="64" y="590" width="82" height="96" rx="8" fill="#e7ece4"/>
+  <text x="105" y="643" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="17" fill="#315c4e" text-anchor="middle">生成</text>
+  <rect x="180" y="590" width="400" height="96" rx="10" fill="#fffdf7" stroke="#ddd5c5"/>
+  <text x="204" y="623" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="18" font-weight="700" fill="#252c28">本地问答 Qwen3-4B</text>
+  <text x="204" y="650" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="13" fill="#646c65">llama.cpp · 离线 · temperature 0</text>
+  <rect x="620" y="590" width="420" height="96" rx="10" fill="#315c4e"/>
+  <text x="644" y="623" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="18" font-weight="700" fill="#fbf8f0">答案与出处</text>
+  <text x="644" y="650" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="13" fill="#dbe6de">逐条引用 · 数量校验 · 证据不足则拒答</text>
+
+  <line x1="580" y1="638" x2="612" y2="638" stroke="#315c4e" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="64" y="726" width="1072" height="62" rx="10" fill="#eef1ea" stroke="#d5ddd1"/>
+  <text x="88" y="752" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="15" fill="#315c4e">原则：原始史料 &gt; Parser &gt; 数据库 &gt; 检索 &gt; AI</text>
+  <text x="88" y="775" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="13" fill="#646c65">缺卷保持 partial，未知保持 unknown；书目齐不等于正文卷次齐。引用必须逐字回到原文切片。</text>
+</svg>

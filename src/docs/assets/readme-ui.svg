@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="780" viewBox="0 0 1200 780" role="img" aria-label="引得检索界面结构示意">
+  <rect width="1200" height="780" fill="#e9e5db"/>
+  <rect x="60" y="36" width="1080" height="680" rx="16" fill="#faf9f6" stroke="#d5cfc2"/>
+
+  <path d="M60 52a16 16 0 0 1 16-16h1048a16 16 0 0 1 16 16v22H60z" fill="#efece4"/>
+  <circle cx="88" cy="55" r="5" fill="#c9c2b3"/>
+  <circle cx="106" cy="55" r="5" fill="#c9c2b3"/>
+  <circle cx="124" cy="55" r="5" fill="#c9c2b3"/>
+  <text x="600" y="60" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="11" fill="#8a9188" text-anchor="middle">引得 · 本机检索台</text>
+
+  <rect x="60" y="74" width="1080" height="52" fill="#f7f3ea"/>
+  <text x="100" y="107" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="22" font-weight="700" letter-spacing="2" fill="#315c4e">引得</text>
+  <text x="186" y="105" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="15" font-weight="600" fill="#315c4e">检索</text>
+  <text x="250" y="105" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="15" fill="#646c65">书库</text>
+  <text x="314" y="105" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="15" fill="#646c65">来源与说明</text>
+  <text x="1080" y="105" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="13" fill="#646c65" text-anchor="end">史料显示：简体阅读 ▾</text>
+  <line x1="60" y1="126" x2="1140" y2="126" stroke="#e2e5dd"/>
+
+  <rect x="100" y="148" width="1000" height="54" rx="10" fill="#fffdf7" stroke="#d8d2c4"/>
+  <text x="124" y="182" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="17" fill="#252c28">沙丘之谋 赵高 秦始皇本纪 李斯列传</text>
+  <rect x="1000" y="156" width="88" height="38" rx="8" fill="#315c4e"/>
+  <text x="1044" y="181" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="15" fill="#ffffff" text-anchor="middle">检索</text>
+
+  <text x="104" y="226" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="12.5" fill="#8a9188">最近搜索：沙丘之谋 · 岳飞 字 · 人固有一死</text>
+  <text x="104" y="254" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="13.5" fill="#646c65">找到 <tspan font-weight="700" fill="#315c4e">2</tspan> 条 · 按相关度排序</text>
+  <text x="1096" y="254" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="12.5" fill="#8a9188" text-anchor="end">仅检索标点本</text>
+
+  <rect x="100" y="266" width="1000" height="190" rx="14" fill="#fffdf7" stroke="#ded8cb"/>
+  <text x="124" y="299" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="20" font-weight="700" fill="#252c28">史記 · 卷006</text>
+  <text x="292" y="299" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="15" fill="#527565">秦始皇本紀</text>
+  <text x="1076" y="298" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="12" fill="#8a9188" text-anchor="end">维基文库 · oldid 2016348</text>
+  <rect x="124" y="312" width="352" height="22" rx="3" fill="#f3dc9a" opacity="0.55"/>
+  <text x="124" y="330" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="17" fill="#252c28">……高乃與公子胡亥、丞相斯陰謀破去始皇所封書賜公子扶蘇者……</text>
+  <text x="124" y="362" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="17" fill="#4a534c">七月丙寅，始皇崩於沙丘平臺。丞相斯為上崩在外，恐諸公子及天下有變，乃祕之。</text>
+  <g font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="12.5">
+    <rect x="124" y="394" width="92" height="28" rx="14" fill="#eef1ea"/>
+    <text x="170" y="413" fill="#315c4e" text-anchor="middle">原文定位</text>
+    <rect x="228" y="394" width="92" height="28" rx="14" fill="#eef1ea"/>
+    <text x="274" y="413" fill="#315c4e" text-anchor="middle">展开上下文</text>
+    <rect x="332" y="394" width="92" height="28" rx="14" fill="#eef1ea"/>
+    <text x="378" y="413" fill="#315c4e" text-anchor="middle">复制出处</text>
+  </g>
+
+  <rect x="100" y="470" width="1000" height="190" rx="14" fill="#fffdf7" stroke="#ded8cb"/>
+  <text x="124" y="503" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="20" font-weight="700" fill="#252c28">史記 · 卷087</text>
+  <text x="292" y="503" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="15" fill="#527565">李斯列傳</text>
+  <text x="1076" y="502" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="12" fill="#8a9188" text-anchor="end">维基文库 · oldid 2016348</text>
+  <rect x="124" y="516" width="300" height="22" rx="3" fill="#f3dc9a" opacity="0.55"/>
+  <text x="124" y="534" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="17" fill="#252c28">……書及璽皆在趙高所。趙高因留所賜扶蘇璽書，而謂公子胡亥曰……</text>
+  <text x="124" y="566" font-family="'Songti SC','Noto Serif CJK SC','Source Han Serif SC',SimSun,serif" font-size="17" fill="#4a534c">上崩，無詔封王諸子而獨賜長子書。長子至，即立為皇帝，而子無尺寸之地。</text>
+  <g font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="12.5">
+    <rect x="124" y="598" width="92" height="28" rx="14" fill="#eef1ea"/>
+    <text x="170" y="617" fill="#315c4e" text-anchor="middle">原文定位</text>
+    <rect x="228" y="598" width="92" height="28" rx="14" fill="#eef1ea"/>
+    <text x="274" y="617" fill="#315c4e" text-anchor="middle">展开上下文</text>
+    <rect x="332" y="598" width="92" height="28" rx="14" fill="#eef1ea"/>
+    <text x="378" y="617" fill="#315c4e" text-anchor="middle">复制出处</text>
+  </g>
+
+  <text x="600" y="700" font-family="'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif" font-size="12" fill="#8a9188" text-anchor="middle">界面结构示意 · 非实际截图，以本地运行界面为准</text>
+</svg>
