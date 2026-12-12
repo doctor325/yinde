@@ -593,6 +593,8 @@ def resolve_answer(raw, question, packet, sources):
     if reading_plan := reading_grounding.frame(question):
         return _reading_answer(raw, question, reading_plan, packet, sources)
     if order := temporal_order.parse(question):
+        if order.get('mixed_subjects'):
+            return _verify(raw, {}, ('分别核实两位行动者的事件和日期',), packet, sources)
         if not order['flight'] and (chronology := temporal_order.campaign_chronology(order, packet, sources)):
             refs, conclusion = chronology
             labels = tuple(refs)
@@ -602,7 +604,7 @@ def resolve_answer(raw, question, packet, sources):
         if conclusion and not answer['missing_support']:
             before, text = conclusion
             ids = list(dict.fromkeys(ref['id'] for ref in answer['verified_support'].values()))
-            answer.update(status='answer' if order['before'] == before else 'correction',
+            answer.update(status='answer' if order['before'] in (None, before) else 'correction',
                           claims=[dict(text=text, evidence_ids=ids)])
         return answer
     frame, fact = local_gift_frame(question), packet.get('gift_fact')

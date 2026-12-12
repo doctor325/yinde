@@ -26,7 +26,7 @@ def parse(question):
             rf'(?P<first>(?:{verbs})[一-龥]{{2,6}}?)[，,]?(?:是)?在'
             rf'(?P<second>(?:{verbs})[一-龥]{{2,6}}?)(?P<order>之前|之后|以前|以后)(?:吗|么)?', text)
     if not match:
-        return None
+        return _parse_choices(text, question)
     plan = match.groupdict()
     plan['original_person'] = question.strip()[slice(*match.span('person'))]
     flight = re.fullmatch(r'(?:逃奔|出奔|奔往)([一-龥]{1,2}?)国?', plan['first'])
@@ -186,6 +186,30 @@ _CAMPAIGN = re.compile(
 _FIELD_COMMAND = r'[一-龥]{1,7}道行军(?:大)?总管'
 
 
+def _parse_choices(text, question):
+    actor = r'[一-龥]{2,6}?'
+    event = rf'(?:{"|".join(_CONQUEST)})[一-龥]{{2,6}}?'
+    source = (rf'《(?P<book>[一-龥]{{2,12}})(?:[·・](?P<chapter>{actor})(?:列传|传))?》'
+              rf'(?:里|中)?[，,]?(?P<person>{actor})')
+    formats = (
+        rf'先(?P<first>{event})[，,]?还是(?:(?P<other>{actor})?先)?(?P<second>{event})',
+        rf'(?P<first>{event})(?:和|与|跟)(?P<second>{event})[，,]?(?:哪个|哪件事)(?:更早|在先|先发生)',
+    )
+    for form in formats:
+        match = re.fullmatch(source + form, text)
+        if not match:
+            continue
+        parts = match.groupdict()
+        person = parts['person']
+        return dict(
+            book=parts['book'], person=person, original_person=question.strip()[slice(*match.span('person'))],
+            first=parts['first'], second=parts['second'], flight=False, before=None,
+            annals_only=parts['chapter'] is None,
+            mixed_subjects=any(name and name != person for name in (parts['chapter'], parts.get('other'))),
+        )
+    return None
+
+
 def _conquest_pattern(target):
     return re.compile(rf'(?:攻克|攻取|克复|收复|复取|克|拔|取|复){target}(?=[，。])')
 
@@ -258,7 +282,7 @@ def _campaign_hit(chunks, action, target):
 def campaign_candidates(conn, question, book):
     """Reserve both requested campaigns within one unambiguous biography heading."""
     plan = parse(question)
-    if not plan or plan['annals_only']:
+    if not plan or plan['annals_only'] or plan.get('mixed_subjects'):
         return []
     events = [_CAMPAIGN.fullmatch(plan[key]) for key in ('first', 'second')]
     if not all(events) or events[0][2] == events[1][2]:
@@ -559,7 +583,7 @@ def _campaign_upper_bound(plan, packet, sources):
 
 
 def campaign_chronology(plan, packet, sources):
-    if getattr(sources, 'library', None) is None:
+    if plan.get('mixed_subjects') or getattr(sources, 'library', None) is None:
         return None
     pair = _campaign_pair(plan, packet, sources)
     if not pair:
@@ -657,6 +681,11 @@ def _conquest_chronology(plan, packet, sources):
         statement = (f'本纪在{first_date}记{person}收复{targets[0]}，'
                      f'在{second_date}记收复{targets[1]}。'
                      f'收复{targets[0]}在收复{targets[1]}{direction}。')
+    elif plan['before'] is None:
+        earlier, later = ((first_date, plan['first']), (second_date, plan['second']))
+        if not before:
+            earlier, later = later, earlier
+        statement = f'本纪记{person}先于{earlier[0]}{earlier[1]}，后于{later[0]}{later[1]}。'
     else:
         statement = (f'本纪记{person}于{first_date}{plan["first"]}，'
                      f'{second_date}{plan["second"]}。'
