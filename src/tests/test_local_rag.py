@@ -42,6 +42,29 @@ def chunk(text, *, chunk_id=1, page_id=1, book_id='a', title='甲史/卷1',
 
 
 class LocalRag(unittest.TestCase):
+    def test_campaign_pair_requires_one_biography_and_a_local_name_anchor(self):
+        question = '《新唐书·李勣传》里，李勣平定赵甲，是在出兵讨伐乙国之后吗？'
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.execute('CREATE TABLE chunks(chunk_id INTEGER, book_id TEXT, payload TEXT)')
+
+        def add(cid, text, **kwargs):
+            item = chunk(text, chunk_id=cid, book_id='KR2a0027', heading='李勣', **kwargs)
+            db.execute('INSERT INTO chunks VALUES(?,?,?)', (cid, item['book_id'], json.dumps(item)))
+
+        def ids(book=None):
+            hits = E.named_chapter_candidates(db, question, {}, book, ())
+            return {hit['chunk']['chunk_id'] for hit in hits}
+
+        add(2, '甲大懼，明日降。', start=20, end=28)
+        add(3, '與乙國戰。', start=40, end=45)
+        self.assertEqual(ids(), set())
+        add(1, '趙甲據城。')
+        self.assertEqual(ids(), {1, 2, 3})
+        self.assertEqual(ids('KR2a0001'), set())
+        add(4, '趙甲據城。', page_id=2)
+        self.assertEqual(ids(), set())
+
     def test_event_years_override_the_draft_only_with_comparable_dates(self):
         question = '《史记·赵甲列传》里，赵甲入秦，是在出使齐国之后吗？'
         raw = dict(status='answer', claims=[dict(text='入秦在后。', evidence_ids=['E1'])])

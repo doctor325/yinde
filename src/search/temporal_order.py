@@ -1,4 +1,5 @@
 """Conservative event ordering for local readings of named biographies."""
+import json
 import re
 
 from search import source_catalog, zh
@@ -20,6 +21,7 @@ def parse(question):
     if not match:
         return None
     plan = match.groupdict()
+    plan['original_person'] = question.strip()[slice(*match.span('person'))]
     flight = re.fullmatch(r'(?:逃奔|出奔|奔往)([一-龥]{1,2}?)国?', plan['first'])
     accession = re.fullmatch(r'([一-龥]{1,5})(?:即位|登基|继位)', plan['second'])
     if flight and accession:
@@ -166,3 +168,62 @@ def _dated_events(plan, packet, sources):
                     + ' '.join(found[label]['quote'] for label in labels[:2]))
             return found, labels[:2], (first[2] < second[2], text)
     return found, labels, None
+
+
+_CAMPAIGN = re.compile(r'(?:出兵|率军|领兵)?(平定|击败|打败|攻破|讨伐|攻打|征讨|进攻|征伐)([一-龥]{2,6})')
+
+
+def _campaign_hit(chunks, action, target):
+    # Retain the full name alongside a possible abbreviation in the same block.
+    anchors = {}
+    matches = []
+    for chunk, text in chunks:
+        block = chunk['parts'][0]['block_index']
+        full = text.find(target)
+        for form in (target, target[1:]):
+            if action in ('平定', '击败', '打败', '攻破'):
+                pattern = rf'(?:击破|破|平|克|擒|俘|斩){form}|{form}[^。！？；]{{0,24}}?(?:出降|投降|日降|败走|败绩|伏诛)'
+            else:
+                pattern = rf'(?:讨|伐|击|攻|征){form}|与{form}战|{form}[^。！？；]{{0,42}}?(?:东讨|西讨|南讨|北讨|出征)'
+            match = re.search(pattern, text)
+            if not match:
+                continue
+            if form == target or 0 <= full < match.start():
+                matches.append((form != target, [chunk]))
+            elif block in anchors and chunk['parts'][0]['start'] - anchors[block]['parts'][0]['end'] <= 600:
+                matches.append((True, [chunk, anchors[block]]))
+        if full >= 0:
+            anchors[block] = chunk
+    return min(matches, key=lambda row: row[0])[1] if matches else []
+
+
+def campaign_candidates(conn, question, book):
+    """Reserve both requested campaigns within one unambiguous biography heading."""
+    plan = parse(question)
+    if not plan:
+        return []
+    events = [_CAMPAIGN.fullmatch(plan[key]) for key in ('first', 'second')]
+    if not all(events) or events[0][2] == events[1][2]:
+        return []
+    books = [key for key in source_catalog.book_ids(plan['book']) if not book or key == book]
+    if len(books) != 1:
+        return []
+    # Simplification can collapse distinct names. Preserve the spelling the
+    # reader supplied in the title as well as both derived lookup forms.
+    headings = (plan['original_person'], plan['person'], zh.to_traditional(plan['person']))
+    rows = conn.execute(
+        "SELECT payload FROM chunks WHERE book_id=? AND json_extract(payload,'$.heading') IN (?,?,?) "
+        "AND json_extract(payload,'$.layer')='body' ORDER BY chunk_id LIMIT 201",
+        (books[0], *headings)).fetchall()
+    chunks = [json.loads(row[0]) for row in rows]
+    if len(chunks) > 200 or len({c['page_id'] for c in chunks}) != 1:
+        return []
+    prose = [(c, simplified(narrative(c['text_orig']))) for c in chunks if len(c['parts']) == 1]
+    hits = [_campaign_hit(prose, *event.groups()) for event in events]
+    if not all(hits):
+        return []
+    selected = {}
+    for group in hits:
+        for chunk in group:
+            selected[chunk['chunk_id']] = dict(chunk=chunk, named_chapter=plan['person'])
+    return list(selected.values())

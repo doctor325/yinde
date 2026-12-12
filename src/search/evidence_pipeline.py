@@ -529,6 +529,9 @@ def named_chapter_candidates(conn, query, plan, book, channels, per_chapter=2):
     without inventing a second relevance model. A chapter with no pooled chunk
     gets a bounded lexical fallback.
     """
+    from search.temporal_order import campaign_candidates
+    if campaigns := campaign_candidates(conn, query, book):
+        return campaigns
     names, labels = source_catalog.mentions(query)
     if not labels:
         return []
