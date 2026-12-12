@@ -193,7 +193,8 @@ def _parse_choices(text, question):
               rf'(?:里|中)?[，,]?(?P<person>{actor})')
     formats = (
         rf'先(?P<first>{event})[，,]?还是(?:(?P<other>{actor})?先)?(?P<second>{event})',
-        rf'(?P<first>{event})(?:和|与|跟)(?P<second>{event})[，,]?(?:哪个|哪件事)(?:更早|在先|先发生)',
+        rf'(?P<first>{event})(?:和|与|跟)(?P<other>{actor})?(?P<second>{event})'
+        rf'[，,]?(?:哪个|哪件事)(?:更早|在先|先发生)',
     )
     for form in formats:
         match = re.fullmatch(source + form, text)
@@ -201,11 +202,15 @@ def _parse_choices(text, question):
             continue
         parts = match.groupdict()
         person = parts['person']
+        other = parts['other'] or person
+        original_person = question.strip()[slice(*match.span('person'))]
+        original_other = question.strip()[slice(*match.span('other'))] if parts['other'] else original_person
         return dict(
-            book=parts['book'], person=person, original_person=question.strip()[slice(*match.span('person'))],
+            book=parts['book'], person=person, original_person=original_person,
+            second_person=other, original_second_person=original_other,
             first=parts['first'], second=parts['second'], flight=False, before=None,
             annals_only=parts['chapter'] is None,
-            mixed_subjects=any(name and name != person for name in (parts['chapter'], parts.get('other'))),
+            mixed_biography=parts['chapter'] is not None and not parts['chapter'] == person == other,
         )
     return None
 
@@ -282,7 +287,7 @@ def _campaign_hit(chunks, action, target):
 def campaign_candidates(conn, question, book):
     """Reserve both requested campaigns within one unambiguous biography heading."""
     plan = parse(question)
-    if not plan or plan['annals_only'] or plan.get('mixed_subjects'):
+    if not plan or plan['annals_only'] or plan.get('mixed_biography'):
         return []
     events = [_CAMPAIGN.fullmatch(plan[key]) for key in ('first', 'second')]
     if not all(events) or events[0][2] == events[1][2]:
@@ -583,8 +588,10 @@ def _campaign_upper_bound(plan, packet, sources):
 
 
 def campaign_chronology(plan, packet, sources):
-    if plan.get('mixed_subjects') or getattr(sources, 'library', None) is None:
+    if plan.get('mixed_biography') or getattr(sources, 'library', None) is None:
         return None
+    if plan.get('second_person', plan['person']) != plan['person']:
+        return _conquest_chronology(plan, packet, sources)
     pair = _campaign_pair(plan, packet, sources)
     if not pair:
         return (_conquest_chronology(plan, packet, sources)
@@ -638,9 +645,9 @@ def _conquest_chronology(plan, packet, sources):
         book = biography[0]['book_id']
         labels.extend(('第一处攻克原文', '第二处攻克原文'))
     day_dates = all(event[1] == '收复' for event in events)
-    person = plan['person']
+    people = (plan['person'], plan.get('second_person', plan['person']))
     patterns = []
-    for target in targets:
+    for person, target in zip(people, targets):
         action = rf'{person}{_conquest_pattern(target).pattern}[^。！？；\r\n]{{0,64}}。'
         variants = [rf'{_CYCLICAL_DAY}，{action}']
         if day_dates:
@@ -677,7 +684,17 @@ def _conquest_chronology(plan, packet, sources):
         + (f'{ref["entry_day"]}条' if same_month else '')
         for date, ref in ((first, first_ref), (second, second_ref))
     )
-    if same_month:
+    if people[0] != people[1]:
+        earlier, later = (
+            (date, plan[name], plan[event]) for date, name, event in (
+                (first_date, 'original_person', 'first'),
+                (second_date, 'original_second_person', 'second'),
+            )
+        )
+        if not before:
+            earlier, later = later, earlier
+        statement = f'本纪先记{earlier[0]}{earlier[1]}{earlier[2]}，后记{later[0]}{later[1]}{later[2]}。'
+    elif same_month:
         statement = (f'本纪在{first_date}记{person}收复{targets[0]}，'
                      f'在{second_date}记收复{targets[1]}。'
                      f'收复{targets[0]}在收复{targets[1]}{direction}。')

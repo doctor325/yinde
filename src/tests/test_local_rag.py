@@ -42,6 +42,24 @@ def chunk(text, *, chunk_id=1, page_id=1, book_id='a', title='甲史/卷1',
 
 
 class LocalRag(unittest.TestCase):
+    def test_chronology_questions_keep_each_actions_subject(self):
+        from search import temporal_order
+
+        for question in (
+            '《明史》里，赵甲先攻克东城，还是赵乙先攻克西城？',
+            '《明史》里，赵甲攻克东城和赵乙攻克西城，哪件事在先？',
+        ):
+            with self.subTest(question=question):
+                plan = temporal_order.parse(question)
+                self.assertEqual((plan['person'], plan['first']), ('赵甲', '攻克东城'))
+                self.assertEqual((plan['second_person'], plan['second']), ('赵乙', '攻克西城'))
+                self.assertTrue(plan['annals_only'])
+                self.assertFalse(plan['mixed_biography'])
+        shared = temporal_order.parse('《明史》里，赵甲先攻克东城还是先攻克西城？')
+        self.assertEqual(shared['second_person'], '赵甲')
+        scoped = temporal_order.parse('《明史·赵甲传》里，赵甲先攻克东城还是赵乙先攻克西城？')
+        self.assertTrue(scoped['mixed_biography'])
+
     def test_leap_month_is_distinct_and_shorthand_requires_adjacent_months(self):
         import re
         from search.temporal_order import _paragraph_month

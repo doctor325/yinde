@@ -593,11 +593,13 @@ def resolve_answer(raw, question, packet, sources):
     if reading_plan := reading_grounding.frame(question):
         return _reading_answer(raw, question, reading_plan, packet, sources)
     if order := temporal_order.parse(question):
-        if order.get('mixed_subjects'):
-            return _verify(raw, {}, ('分别核实两位行动者的事件和日期',), packet, sources)
+        if order.get('mixed_biography'):
+            return _verify(raw, {}, ('指定篇章内两位行动者各自的事件及纪年',), packet, sources)
         if not order['flight'] and (chronology := temporal_order.campaign_chronology(order, packet, sources)):
             refs, conclusion = chronology
             labels = tuple(refs)
+        elif order.get('second_person', order['person']) != order['person']:
+            return _verify(raw, {}, ('可比较的两位行动者各自的事件及纪年',), packet, sources)
         else:
             refs, labels, conclusion = temporal_order.review(order, packet, sources)
         answer = _verify(raw, refs, labels, packet, sources)
