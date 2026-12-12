@@ -179,6 +179,9 @@ def _dated_events(plan, packet, sources):
 
 
 _CONQUEST = ('攻克', '攻取', '攻破', '克复', '收复')
+_CONQUEST_ALIASES = {'打下': '攻克', '拿下': '攻克', '攻占': '攻克',
+                    '夺取': '攻取', '夺回': '收复', '收回': '收复'}
+_INCOMPLETE_ATTACK = ('(?:打算|计划|准备)(?:攻打|攻克|收复|拿下)|围攻')
 _VICTORY = ('平定', '击败', '打败', *_CONQUEST)
 _CAMPAIGN = re.compile(
     r'(?:出兵|率军|领兵)?(' + '|'.join((*_VICTORY, '讨伐', '攻打', '征讨', '进攻', '征伐')) + r')([一-龥]{2,6})'
@@ -188,7 +191,8 @@ _FIELD_COMMAND = r'[一-龥]{1,7}道行军(?:大)?总管'
 
 def _parse_choices(text, question):
     actor = r'[一-龥]{2,6}?'
-    event = rf'(?:{"|".join(_CONQUEST)})[一-龥]{{2,6}}?'
+    verbs = '|'.join((*_CONQUEST, *_CONQUEST_ALIASES))
+    event = rf'(?:{_INCOMPLETE_ATTACK}|{verbs})[一-龥]{{2,6}}?'
     source = (rf'(?:《(?P<book>[一-龥]{{2,12}})(?:[·・](?P<chapter>{actor})(?:列传|传))?》'
               rf'(?:里|中)?[，,]?)?(?P<person>{actor})')
     formats = (
@@ -205,18 +209,22 @@ def _parse_choices(text, question):
         other = parts['other'] or person
         original_person = question.strip()[slice(*match.span('person'))]
         original_other = question.strip()[slice(*match.span('other'))] if parts['other'] else original_person
+        first, second = [re.sub(rf'^(?:{verbs})', lambda verb: _CONQUEST_ALIASES.get(verb[0], verb[0]), parts[key])
+                         for key in ('first', 'second')]
         return dict(
             book=parts['book'], person=person, original_person=original_person,
             second_person=other, original_second_person=original_other,
-            first=parts['first'], second=parts['second'], flight=False, before=None,
+            first=first, second=second, flight=False, before=None,
             annals_only=parts['chapter'] is None,
             mixed_biography=parts['chapter'] is not None and not parts['chapter'] == person == other,
+            incomplete_attack=any(re.match(_INCOMPLETE_ATTACK, action) for action in (first, second)),
         )
     return None
 
 
 def _conquest_pattern(target):
-    return re.compile(rf'(?:攻克|攻取|克复|收复|复取|克|拔|取|复){target}(?=[，。])')
+    place = re.sub('[寨砦]', '[寨砦]', re.escape(target))
+    return re.compile(rf'(?:攻克|攻取|克复|收复|复取|克|拔|取|复){place}(?=[，。])')
 
 
 def _conquest_in_biography(target):
@@ -287,7 +295,7 @@ def _campaign_hit(chunks, action, target):
 def campaign_candidates(conn, question, book):
     """Reserve both requested campaigns within one unambiguous biography heading."""
     plan = parse(question)
-    if not plan or plan['annals_only'] or plan.get('mixed_biography'):
+    if not plan or plan['annals_only'] or plan.get('mixed_biography') or plan.get('incomplete_attack'):
         return []
     events = [_CAMPAIGN.fullmatch(plan[key]) for key in ('first', 'second')]
     if not all(events) or events[0][2] == events[1][2]:
@@ -473,7 +481,7 @@ def _dated_annal_matches(page_id, patterns, sources, *, include_month=False, inc
     number = 0
     heading = None
     for index, block in enumerate(blocks):
-        if include_day and block['kind'] == 'heading':
+        if include_month and block['kind'] == 'heading':
             heading = _YEAR_HEADING.fullmatch(simplified(block['text']).strip())
             heading_block = index
         if block['kind'] != 'body':
@@ -588,7 +596,8 @@ def _campaign_upper_bound(plan, packet, sources):
 
 
 def campaign_chronology(plan, packet, sources):
-    if plan.get('mixed_biography') or getattr(sources, 'library', None) is None:
+    if (plan.get('mixed_biography') or plan.get('incomplete_attack')
+            or getattr(sources, 'library', None) is None):
         return None
     if plan['annals_only'] or plan.get('second_person', plan['person']) != plan['person']:
         return _conquest_chronology(plan, packet, sources)

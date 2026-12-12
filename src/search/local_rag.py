@@ -593,6 +593,8 @@ def resolve_answer(raw, question, packet, sources):
     if reading_plan := reading_grounding.frame(question):
         return _reading_answer(raw, question, reading_plan, packet, sources)
     if order := temporal_order.parse(question):
+        if order.get('incomplete_attack'):
+            return _verify(raw, {}, ('围攻或计划事件本身的原文及纪年',), packet, sources)
         if order.get('mixed_biography'):
             return _verify(raw, {}, ('指定篇章内两位行动者各自的事件及纪年',), packet, sources)
         if not order['flight'] and (chronology := temporal_order.campaign_chronology(order, packet, sources)):

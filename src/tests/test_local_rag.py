@@ -42,6 +42,23 @@ def chunk(text, *, chunk_id=1, page_id=1, book_id='a', title='甲史/卷1',
 
 
 class LocalRag(unittest.TestCase):
+    def test_colloquial_conquest_keeps_place_and_event_stage(self):
+        from search import temporal_order
+
+        plan = temporal_order.parse('曹彬先拿下昇州，还是先打下昇州城南水寨？')
+        self.assertEqual((plan['first'], plan['second']), ('攻克昇州', '攻克昇州城南水寨'))
+        self.assertFalse(plan['incomplete_attack'])
+        self.assertIsNone(temporal_order._conquest_pattern('昇州').search('拔昇州城南水砦。'))
+        self.assertIsNotNone(temporal_order._conquest_pattern('昇州城南水寨').search('拔昇州城南水砦。'))
+        raw = dict(status='answer', claims=[dict(text='已攻克。', evidence_ids=['E1'])])
+        for action in ('打算攻打', '围攻'):
+            q = f'曹彬先{action}昇州，还是先打下昇州城南水寨？'
+            with self.subTest(action=action):
+                self.assertTrue(temporal_order.parse(q)['incomplete_attack'])
+                packet = dict(evidence=[dict(id='E1', quote='曹彬克昇州。')])
+                result = local_rag.resolve_answer(raw, q, packet, Lenient())
+                self.assertEqual(result['status'], 'insufficient')
+
     def test_chronology_infers_scope_only_from_ranked_sources_with_consistent_order(self):
         from search import temporal_order
 
