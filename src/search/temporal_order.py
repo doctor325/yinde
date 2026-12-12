@@ -170,9 +170,16 @@ def _dated_events(plan, packet, sources):
     return found, labels, None
 
 
-_CAMPAIGN = re.compile(r'(?:出兵|率军|领兵)?(平定|击败|打败|攻破|讨伐|攻打|征讨|进攻|征伐)([一-龥]{2,6})')
-_VICTORY = ('平定', '击败', '打败', '攻破')
+_CONQUEST = ('攻克', '攻取', '攻破', '克复')
+_VICTORY = ('平定', '击败', '打败', *_CONQUEST)
+_CAMPAIGN = re.compile(
+    r'(?:出兵|率军|领兵)?(' + '|'.join((*_VICTORY, '讨伐', '攻打', '征讨', '进攻', '征伐')) + r')([一-龥]{2,6})'
+)
 _FIELD_COMMAND = r'[一-龥]{1,7}道行军(?:大)?总管'
+
+
+def _conquest_pattern(target):
+    return re.compile(rf'(?:攻克|攻取|克复|克|拔|取){target}(?=[，。])')
 
 
 def _command_patterns(plan, defeated, opponent):
@@ -199,7 +206,8 @@ def _campaign_hit(chunks, action, target):
                 pattern = rf'(?:击破|破|平|克|擒|俘|斩){form}|{form}[^。！？；]{{0,24}}?(?:出降|投降|日降|败走|败绩|伏诛)'
             else:
                 pattern = rf'(?:讨|伐|击|攻|征){form}|与{form}战|{form}[^。！？；]{{0,42}}?(?:东讨|西讨|南讨|北讨|出征)'
-            match = re.search(pattern, text)
+            match = _conquest_pattern(form).search(text) if action in _CONQUEST else None
+            match = match or re.search(pattern, text)
             if not match:
                 continue
             if form == target or 0 <= full < match.start():
@@ -250,7 +258,7 @@ def campaign_candidates(conn, question, book):
 
 _ANNAL_YEAR = re.compile(
     r'^\s*(?P<era>[一-龥]{2,4}?)?(?P<year>元|[一二三四五六七八九]?十[一二三四五六七八九]?|'
-    r'[一二三四五六七八九])年(?=(?:闰)?[正一二三四五六七八九十冬腊]+月)'
+    r'[一二三四五六七八九])年(?=[春夏秋冬]?(?:闰)?[正一二三四五六七八九十冬腊]+月)'
 )
 _CYCLICAL_DAY = r'[甲乙丙丁戊己庚辛壬癸][子丑寅卯辰巳午未申酉戌亥]'
 _CHRONOLOGY_LABELS = ('平定事件的传记原文', '对手全名', '出兵事件的传记原文',
@@ -415,7 +423,9 @@ def campaign_chronology(plan, packet, sources):
         return None
     pair = _campaign_pair(plan, packet, sources)
     if not pair:
-        return _commission_chronology(plan, packet, sources) or _campaign_upper_bound(plan, packet, sources)
+        return (_conquest_chronology(plan, packet, sources)
+                or _commission_chronology(plan, packet, sources)
+                or _campaign_upper_bound(plan, packet, sources))
     biography = pair[0]
     matches = [[], []]
     for pid in _annal_pages(biography[0]['book_id'], sources):
@@ -432,6 +442,47 @@ def campaign_chronology(plan, packet, sources):
     statement = (f'本纪把两场战事分别系于{first[1]}{first[2]}年和{second[1]}{second[2]}年。'
                  f'{person}{plan["first"]}在{plan["second"]}{direction}。')
     return dict(zip(_CHRONOLOGY_LABELS, (*biography, first_ref, second_ref))), (before, statement)
+
+
+def _conquest_chronology(plan, packet, sources):
+    events = [_CAMPAIGN.fullmatch(plan[key]) for key in ('first', 'second')]
+    if not all(event and event[1] in _CONQUEST for event in events):
+        return None
+    targets = [event[2] for event in events]
+    if targets[0] == targets[1]:
+        return None
+    prose = [(unit, text) for unit, text in _body(plan, packet, sources)
+             if simplified(unit['heading']) == plan['person']]
+    biography = []
+    for target in targets:
+        pattern = _conquest_pattern(target)
+        matches = {(unit['page_id'], *ref['ranges'][0]): ref
+                   for unit, text in prose for match in pattern.finditer(text)
+                   for ref in (_span(unit, match),)}
+        if len(matches) != 1:
+            return None
+        biography.append(next(iter(matches.values())))
+    if any(biography[0][key] != biography[1][key] for key in IDENTITY):
+        return None
+    patterns = [re.compile(rf'{_CYCLICAL_DAY}，{plan["person"]}{_conquest_pattern(target).pattern}[^。！？；\r\n]{{0,64}}。')
+                for target in targets]
+    dates = [[], []]
+    for page_id in _annal_pages(biography[0]['book_id'], sources):
+        for event, stamp, ref in _dated_annal_matches(page_id, patterns, sources):
+            dates[event].append(((page_id, *stamp), ref))
+    if any(len(found) != 1 for found in dates):
+        return None
+    (first, first_ref), (second, second_ref) = [found[0] for found in dates]
+    if first[:2] != second[:2] or first[2] == second[2]:
+        return None
+    before = first[2] < second[2]
+    direction = '之前' if before else '之后'
+    person = plan['original_person']
+    statement = (f'本纪记{person}于{first[1]}{first[2]}年攻克{targets[0]}，'
+                 f'{second[1]}{second[2]}年攻克{targets[1]}。'
+                 f'攻克{targets[0]}在攻克{targets[1]}{direction}。')
+    labels = ('第一处攻克原文', '第二处攻克原文', '第一处攻克纪年', '第二处攻克纪年')
+    return dict(zip(labels, (*biography, first_ref, second_ref))), (before, statement)
 
 
 def _commission_chronology(plan, packet, sources):
