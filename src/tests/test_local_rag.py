@@ -42,6 +42,27 @@ def chunk(text, *, chunk_id=1, page_id=1, book_id='a', title='甲史/卷1',
 
 
 class LocalRag(unittest.TestCase):
+    def test_leap_month_is_distinct_and_shorthand_requires_adjacent_months(self):
+        import re
+        from search.temporal_order import _paragraph_month
+
+        def paragraphs(text):
+            return list(re.finditer(r'[^\n]+', text))
+
+        named = paragraphs('七月庚戌，赦。\n闰七月甲子，出兵。\n八月乙丑，归。')
+        regular = _paragraph_month(named, 0, None)[0]
+        leap = _paragraph_month(named, 1, None)[0]
+        following = _paragraph_month(named, 2, None)[0]
+        self.assertLess(regular, leap)
+        self.assertLess(leap, following)
+        for text, expected in (
+            ('七月庚戌，赦。\n闰月甲子，出兵。\n八月乙丑，归。', (7, True)),
+            ('七月庚戌，赦。\n闰月甲子，出兵。\n九月乙丑，归。', None),
+            ('七月庚戌，赦。\n闰月甲子，出兵。', None),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(_paragraph_month(paragraphs(text), 1, None)[0], expected)
+
     def test_victory_bound_requires_a_dated_death_and_linked_succession(self):
         from search import temporal_order
 

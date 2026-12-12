@@ -279,9 +279,10 @@ def evidence_packet(saved, sources):
     elif order and (chronology := temporal_order.campaign_chronology(order, packet, sources)):
         witnesses = [ref for ref in chronology[0].values() if ref.get('side_evidence')]
         if sum(len(e['quote']) for e in evidence + witnesses) <= MAX_SOURCE_CHARS:
+            edition = evidence[0]['edition'] if evidence else '维基文库录入本 · 标点版'
             for ref in witnesses:
                 evidence.append(dict(ref, id=f'E{len(evidence) + 1}', href=reader_href(ref),
-                                     layer='body', edition=evidence[0]['edition'], ranks=[], side_evidence=True))
+                                     layer='body', edition=edition, ranks=[], side_evidence=True))
     return packet
 
 
