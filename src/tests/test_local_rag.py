@@ -42,6 +42,29 @@ def chunk(text, *, chunk_id=1, page_id=1, book_id='a', title='甲史/卷1',
 
 
 class LocalRag(unittest.TestCase):
+    def test_chronology_infers_scope_only_from_ranked_sources_with_consistent_order(self):
+        from search import temporal_order
+
+        plan = temporal_order.parse('赵甲攻克东城和赵乙攻克西城，哪件事在先？')
+        source = Sources([])
+        source.library = object()
+        packet = dict(evidence=[
+            dict(book_id='a', ranks=[1]),
+            dict(book_id='b', ranks=[2]),
+            dict(book_id='extra', ranks=[], side_evidence=True),
+        ])
+        first = ((1, '永安', 1, None), {'title': '甲史/卷1'})
+        second = ((1, '永安', 2, None), {'title': '甲史/卷1'})
+        agrees = (True, False, False, first, second)
+        conflicts = (False, False, False, second, first)
+        with patch.object(temporal_order, '_ordered_conquests', side_effect=[agrees, conflicts]) as review:
+            self.assertIsNone(temporal_order.campaign_chronology(plan, packet, source))
+            self.assertEqual([call.args[0] for call in review.call_args_list], ['a', 'b'])
+        with patch.object(temporal_order, '_ordered_conquests', side_effect=[agrees, None]):
+            _, (before, statement) = temporal_order.campaign_chronology(plan, packet, source)
+            self.assertTrue(before)
+            self.assertIn('据《甲史》', statement)
+
     def test_chronology_questions_keep_each_actions_subject(self):
         from search import temporal_order
 

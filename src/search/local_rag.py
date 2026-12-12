@@ -598,8 +598,8 @@ def resolve_answer(raw, question, packet, sources):
         if not order['flight'] and (chronology := temporal_order.campaign_chronology(order, packet, sources)):
             refs, conclusion = chronology
             labels = tuple(refs)
-        elif order.get('second_person', order['person']) != order['person']:
-            return _verify(raw, {}, ('可比较的两位行动者各自的事件及纪年',), packet, sources)
+        elif not order['book'] or order.get('second_person', order['person']) != order['person']:
+            return _verify(raw, {}, ('可在同书核对且先后一致的两处纪年',), packet, sources)
         else:
             refs, labels, conclusion = temporal_order.review(order, packet, sources)
         answer = _verify(raw, refs, labels, packet, sources)

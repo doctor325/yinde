@@ -189,8 +189,8 @@ _FIELD_COMMAND = r'[一-龥]{1,7}道行军(?:大)?总管'
 def _parse_choices(text, question):
     actor = r'[一-龥]{2,6}?'
     event = rf'(?:{"|".join(_CONQUEST)})[一-龥]{{2,6}}?'
-    source = (rf'《(?P<book>[一-龥]{{2,12}})(?:[·・](?P<chapter>{actor})(?:列传|传))?》'
-              rf'(?:里|中)?[，,]?(?P<person>{actor})')
+    source = (rf'(?:《(?P<book>[一-龥]{{2,12}})(?:[·・](?P<chapter>{actor})(?:列传|传))?》'
+              rf'(?:里|中)?[，,]?)?(?P<person>{actor})')
     formats = (
         rf'先(?P<first>{event})[，,]?还是(?:(?P<other>{actor})?先)?(?P<second>{event})',
         rf'(?P<first>{event})(?:和|与|跟)(?P<other>{actor})?(?P<second>{event})'
@@ -590,7 +590,7 @@ def _campaign_upper_bound(plan, packet, sources):
 def campaign_chronology(plan, packet, sources):
     if plan.get('mixed_biography') or getattr(sources, 'library', None) is None:
         return None
-    if plan.get('second_person', plan['person']) != plan['person']:
+    if plan['annals_only'] or plan.get('second_person', plan['person']) != plan['person']:
         return _conquest_chronology(plan, packet, sources)
     pair = _campaign_pair(plan, packet, sources)
     if not pair:
@@ -624,11 +624,13 @@ def _conquest_chronology(plan, packet, sources):
         return None
     biography = []
     labels = []
-    if plan.get('annals_only'):
+    if plan['annals_only'] and not plan['book']:
+        books = tuple(dict.fromkeys(unit['book_id'] for unit in packet['evidence']
+                                    if unit.get('ranks') and not unit.get('side_evidence')))
+    elif plan['annals_only']:
         books = source_catalog.book_ids(plan['book'])
         if len(books) != 1:
             return None
-        book = books[0]
     else:
         prose = [(unit, text) for unit, text in _body(plan, packet, sources)
                  if _biography_unit(plan, unit, sources)]
@@ -642,7 +644,7 @@ def _conquest_chronology(plan, packet, sources):
             biography.append(next(iter(matches.values())))
         if any(biography[0][key] != biography[1][key] for key in IDENTITY):
             return None
-        book = biography[0]['book_id']
+        books = (biography[0]['book_id'],)
         labels.extend(('第一处攻克原文', '第二处攻克原文'))
     day_dates = all(event[1] == '收复' for event in events)
     people = (plan['person'], plan.get('second_person', plan['person']))
@@ -656,26 +658,11 @@ def _conquest_chronology(plan, packet, sources):
                 rf'{_CYCLICAL_DAY}，[一-龥]{{2,5}}弃{target}(?:而?去|走|遁)，{person}复取之。',
             ))
         patterns.append(re.compile('|'.join(variants)))
-    dates = [[], []]
-    for page_id in _annal_pages(book, sources):
-        for event, stamp, ref in _dated_annal_matches(
-                page_id, patterns, sources, include_month=True, include_day=day_dates):
-            dates[event].append(((page_id, *stamp), ref))
-    if any(len(found) != 1 for found in dates):
+    matches = [result for book in books
+               if (result := _ordered_conquests(book, patterns, sources, day_dates)) is not None]
+    if len({result[0] for result in matches}) != 1:
         return None
-    (first, first_ref), (second, second_ref) = [found[0] for found in dates]
-    if first[:2] != second[:2]:
-        return None
-    same_year = first[2] == second[2]
-    if same_year and (first[3] is None or second[3] is None):
-        return None
-    same_month = same_year and first[3] == second[3]
-    if same_month:
-        if not day_dates or first[4] is None or second[4] is None or first[4] == second[4]:
-            return None
-        before = first[4] < second[4]
-    else:
-        before = first[3] < second[3] if same_year else first[2] < second[2]
+    before, same_year, same_month, (first, first_ref), (second, second_ref) = matches[0]
     direction = '之前' if before else '之后'
     person = plan['original_person']
     first_date, second_date = (
@@ -707,8 +694,35 @@ def _conquest_chronology(plan, packet, sources):
         statement = (f'本纪记{person}于{first_date}{plan["first"]}，'
                      f'{second_date}{plan["second"]}。'
                      f'{plan["first"]}在{plan["second"]}{direction}。')
+    if not plan['book']:
+        title = first_ref['title'].split('/', 1)[0]
+        statement = f'据《{title}》{statement}'
     labels.extend(('第一处攻克纪年', '第二处攻克纪年'))
     return dict(zip(labels, (*biography, first_ref, second_ref))), (before, statement)
+
+
+def _ordered_conquests(book, patterns, sources, day_dates):
+    dates = [[], []]
+    for page_id in _annal_pages(book, sources):
+        for event, stamp, ref in _dated_annal_matches(
+                page_id, patterns, sources, include_month=True, include_day=day_dates):
+            dates[event].append(((page_id, *stamp), ref))
+    if any(len(found) != 1 for found in dates):
+        return None
+    (first, first_ref), (second, second_ref) = [found[0] for found in dates]
+    if first[:2] != second[:2]:
+        return None
+    same_year = first[2] == second[2]
+    if same_year and (first[3] is None or second[3] is None):
+        return None
+    same_month = same_year and first[3] == second[3]
+    if same_month:
+        if not day_dates or first[4] is None or second[4] is None or first[4] == second[4]:
+            return None
+        before = first[4] < second[4]
+    else:
+        before = first[3] < second[3] if same_year else first[2] < second[2]
+    return before, same_year, same_month, (first, first_ref), (second, second_ref)
 
 
 def _commission_chronology(plan, packet, sources):
