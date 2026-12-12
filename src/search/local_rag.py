@@ -276,6 +276,12 @@ def evidence_packet(saved, sources):
         if alias and sum(len(e['quote']) for e in packet['evidence']) + len(alias['quote']) <= MAX_SOURCE_CHARS:
             alias.update(id=f"E{len(packet['evidence']) + 1}", href=reader_href(alias))
             packet['evidence'].append(alias)
+    elif order and (chronology := temporal_order.campaign_chronology(order, packet, sources)):
+        witnesses = list(chronology[0].values())[-2:]
+        if sum(len(e['quote']) for e in evidence + witnesses) <= MAX_SOURCE_CHARS:
+            for ref in witnesses:
+                evidence.append(dict(ref, id=f'E{len(evidence) + 1}', href=reader_href(ref),
+                                     layer='body', edition=evidence[0]['edition'], ranks=[], side_evidence=True))
     return packet
 
 
@@ -586,7 +592,11 @@ def resolve_answer(raw, question, packet, sources):
     if reading_plan := reading_grounding.frame(question):
         return _reading_answer(raw, question, reading_plan, packet, sources)
     if order := temporal_order.parse(question):
-        refs, labels, conclusion = temporal_order.review(order, packet, sources)
+        if not order['flight'] and (chronology := temporal_order.campaign_chronology(order, packet, sources)):
+            refs, conclusion = chronology
+            labels = tuple(refs)
+        else:
+            refs, labels, conclusion = temporal_order.review(order, packet, sources)
         answer = _verify(raw, refs, labels, packet, sources)
         if conclusion and not answer['missing_support']:
             before, text = conclusion
@@ -621,7 +631,7 @@ def read(reader, question, packet):
     evidence = []
     for item in packet['evidence']:
         layer = '注文' if item['layer'] == 'annotation' else '正文'
-        quote = ('……' if item.get('truncated_before') else '') + item['quote']
+        quote = ('……' if item.get('truncated_before') else '') + item.get('display_quote', item['quote'])
         quote += '……' if item.get('truncated_after') else ''
         evidence.append(dict(id=item['id'], title=item['title'], heading=item['heading'], layer=layer, text=quote))
     if not evidence:

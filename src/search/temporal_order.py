@@ -171,6 +171,7 @@ def _dated_events(plan, packet, sources):
 
 
 _CAMPAIGN = re.compile(r'(?:出兵|率军|领兵)?(平定|击败|打败|攻破|讨伐|攻打|征讨|进攻|征伐)([一-龥]{2,6})')
+_VICTORY = ('平定', '击败', '打败', '攻破')
 
 
 def _campaign_hit(chunks, action, target):
@@ -181,7 +182,7 @@ def _campaign_hit(chunks, action, target):
         block = chunk['parts'][0]['block_index']
         full = text.find(target)
         for form in (target, target[1:]):
-            if action in ('平定', '击败', '打败', '攻破'):
+            if action in _VICTORY:
                 pattern = rf'(?:击破|破|平|克|擒|俘|斩){form}|{form}[^。！？；]{{0,24}}?(?:出降|投降|日降|败走|败绩|伏诛)'
             else:
                 pattern = rf'(?:讨|伐|击|攻|征){form}|与{form}战|{form}[^。！？；]{{0,42}}?(?:东讨|西讨|南讨|北讨|出征)'
@@ -227,3 +228,127 @@ def campaign_candidates(conn, question, book):
         for chunk in group:
             selected[chunk['chunk_id']] = dict(chunk=chunk, named_chapter=plan['person'])
     return list(selected.values())
+
+
+_ANNAL_YEAR = re.compile(
+    r'^\s*(?P<era>[一-龥]{2,4}?)?(?P<year>元|[一二三四五六七八九]?十[一二三四五六七八九]?|'
+    r'[一二三四五六七八九])年(?=(?:闰)?[正一二三四五六七八九十冬腊]+月)'
+)
+_CYCLICAL_DAY = r'[甲乙丙丁戊己庚辛壬癸][子丑寅卯辰巳午未申酉戌亥]'
+_CHRONOLOGY_LABELS = ('平定事件的传记原文', '对手全名', '出兵事件的传记原文',
+                      '平定事件的本纪纪年', '出兵事件的本纪纪年')
+
+
+def _campaign_pair(plan, packet, sources):
+    first, second = [_CAMPAIGN.fullmatch(plan[key]) for key in ('first', 'second')]
+    if not first or not second:
+        return
+    if first[1] not in _VICTORY or second[1] in _VICTORY:
+        return
+    defeated, opponent = first[2], second[2]
+    actor = plan['person'][-1]
+    victory = re.compile(
+        rf'(?:^|(?<=[。！，、\n]))(?:{plan["person"]}|{actor})[^。！？；]{{0,16}}?(?:破|克)[^。]{{0,45}}。'
+        rf'(?:[^。]{{0,40}}。){{0,2}}(?P<leader>[一-龥]{{2,3}})军继进，(?:{defeated}|{defeated[1:]})'
+        r'[^。！？；]{0,24}?(?:明日降|出降|投降)。'
+    )
+    expedition = re.compile(
+        rf'{opponent}[^。！？；]{{0,10}}?反，诏(?P<leader>[一-龥]{{2,3}})为帅，'
+        rf'召(?:{plan["person"]}|{actor})[^。！？；]{{1,12}}?，副(?P=leader)[东西南北]?讨'
+    )
+    identity = re.compile(rf'{defeated}[^。！？；]{{0,20}}?，诏(?:{plan["person"]}|{actor})')
+    groups = {}
+    for unit, prose in _body(plan, packet, sources):
+        if simplified(unit['heading']) == plan['person']:
+            key = tuple(unit[k] for k in IDENTITY) + (unit['ranges'][0][0],)
+            groups.setdefault(key, []).append((unit, prose))
+    pairs = {}
+    for witnesses in groups.values():
+        victories, identities, expeditions = [
+            [_span(unit, match) | {'leader': match.groupdict().get('leader')}
+             for unit, prose in witnesses for match in pattern.finditer(prose)]
+            for pattern in (victory, identity, expedition)
+        ]
+        for won in victories:
+            for named in identities:
+                if not 0 < won['ranges'][0][1] - named['ranges'][0][1] <= 700:
+                    continue
+                for sent in expeditions:
+                    if won['leader'] == sent['leader'] and sent['ranges'] != won['ranges']:
+                        refs = (won, named, sent)
+                        key = tuple((r['page_id'], *r['ranges'][0]) for r in refs)
+                        pairs[key] = refs, defeated, opponent, won['leader']
+    if len(pairs) == 1:
+        return next(iter(pairs.values()))
+
+
+def _annal_pages(book, sources):
+    titles = {title for label, pages in source_catalog.chapters(book).items()
+              if label.startswith('本纪') or label.endswith('本纪') for title in pages}
+    return [row[0] for row in sources.library.execute(
+        'SELECT page_id,title FROM chapters WHERE book_id=? ORDER BY sort_number,page_id', (book,))
+        if source_catalog.normalize(row[1]) in titles]
+
+
+def _annal_matches(page_id, pair, sources):
+    _, defeated, opponent, leader = pair
+    # Match the same commander, opponent, and stage of the engagement.
+    patterns = (
+        re.compile(rf'{_CYCLICAL_DAY}，[^。！？；]{{0,10}}?王{leader}(?:败|破|克){defeated}'
+                   r'[^。！？；]{0,16}?(?:执之|降之|来降)。'),
+        re.compile(rf'{opponent}反。{_CYCLICAL_DAY}，[^。！？；]{{0,12}}?王{leader}讨之。'),
+    )
+    page, blocks = sources.page(page_id)
+    era = None
+    number = 0
+    for index, block in enumerate(blocks):
+        if block['kind'] != 'body':
+            continue
+        original = block['text']
+        prose = simplified(narrative(original))
+        if len(prose) != len(original):
+            return
+        for paragraph in re.finditer(r'\S[^\r\n]*(?:\r?\n(?!\r?\n)[^\r\n]+)*', prose):
+            text = paragraph[0]
+            start = paragraph.start()
+            if year := _ANNAL_YEAR.match(text):
+                current = era_number(year['year'])
+                marker = [index, start + year.start(), start + year.end()]
+                if year['era']:
+                    era, era_anchor = year['era'], marker
+                elif current != number + 1:
+                    era = None
+                number, year_anchor = current, marker
+            if not era:
+                continue
+            for event, pattern in enumerate(patterns):
+                for match in pattern.finditer(text):
+                    ranges = [era_anchor, year_anchor, [index, start + match.start(), start + match.end()]]
+                    ranges = list(dict.fromkeys(tuple(r) for r in ranges))
+                    ref = {k: page[k] for k in (*IDENTITY, 'title', 'source_url')}
+                    quotes = [blocks[b]['text'][lo:hi] for b, lo, hi in ranges]
+                    ref.update(heading='本纪', ranges=[list(r) for r in ranges],
+                               quote=''.join(quotes), display_quote='……'.join(quotes))
+                    yield event, (era, number), sources.check(ref)
+
+
+def campaign_chronology(plan, packet, sources):
+    pair = _campaign_pair(plan, packet, sources)
+    if not pair or getattr(sources, 'library', None) is None:
+        return None
+    biography = pair[0]
+    matches = [[], []]
+    for pid in _annal_pages(biography[0]['book_id'], sources):
+        for event, date, ref in _annal_matches(pid, pair, sources):
+            matches[event].append(((pid, *date), ref))
+    if any(len(event) != 1 for event in matches):
+        return None
+    (first, first_ref), (second, second_ref) = [event[0] for event in matches]
+    if first[:2] != second[:2] or first[2] == second[2]:
+        return None
+    before = first[2] < second[2]
+    direction = '之前' if before else '之后'
+    person = plan['original_person']
+    statement = (f'本纪把两场战事分别系于{first[1]}{first[2]}年和{second[1]}{second[2]}年。'
+                 f'{person}{plan["first"]}在{plan["second"]}{direction}。')
+    return dict(zip(_CHRONOLOGY_LABELS, (*biography, first_ref, second_ref))), (before, statement)

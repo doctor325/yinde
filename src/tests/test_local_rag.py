@@ -42,6 +42,26 @@ def chunk(text, *, chunk_id=1, page_id=1, book_id='a', title='甲史/卷1',
 
 
 class LocalRag(unittest.TestCase):
+    def test_annal_years_follow_the_same_campaign_and_stage(self):
+        from search.temporal_order import _annal_matches
+
+        blocks = [
+            dict(kind='body', text='武德三年正月甲子，即位。\n\n四年正月乙丑，赦。\n\n'
+                 '二月甲辰，赵郡王孝恭败萧铣于荆州，执之。'),
+            dict(kind='annotation', text='六年正月，传称武德。'),
+            dict(kind='body', text='三月甲子，辅公祏反。乙丑，赵郡王孝恭败之。\n\n'
+                 '六年正月乙丑，赦。\n\n三月甲子，辅公祏反。乙丑，赵郡王孝恭讨之。'),
+        ]
+        pair = (), '萧铣', '辅公祏', '孝恭'
+        source = Sources(blocks)
+        checked = []
+        with patch.object(source, 'check', side_effect=lambda ref: checked.append(ref) or ref):
+            hits = list(_annal_matches(1, pair, source))
+        self.assertEqual([(event, date) for event, date, _ in hits], [(0, ('武德', 4))])
+        ref, = checked
+        self.assertIn('武德三年……四年', ref['display_quote'])
+        self.assertEqual(ref['quote'], ''.join(blocks[b]['text'][lo:hi] for b, lo, hi in ref['ranges']))
+
     def test_campaign_pair_requires_one_biography_and_a_local_name_anchor(self):
         question = '《新唐书·李勣传》里，李勣平定赵甲，是在出兵讨伐乙国之后吗？'
         db = sqlite3.connect(':memory:')

@@ -40,7 +40,7 @@ def render(report):
                 body.append(f"<p>已拒答：{escape(rejected['text'])}{note}</p>")
             for label, ref in answer.get('verified_support', {}).items():
                 body.append(f'<p><a href="#{ref["id"]}">{escape(label)}</a> '
-                            f'<q>{escape(ref["quote"])}</q></p>')
+                            f'<q>{escape(ref.get("display_quote", ref["quote"]))}</q></p>')
             if missing := answer.get('missing_support'):
                 body.append(f"<p>尚缺依据。{escape('、'.join(missing))}</p>")
             if 'verified_support' in answer and 'output' in row:
@@ -58,7 +58,7 @@ def render(report):
         source = escape(ref['source_url'], quote=True)
         edition = escape(ref['edition'])
         block, start, end = ref['ranges'][0]
-        quote = ('……' if ref.get('truncated_before') else '') + ref['quote']
+        quote = ('……' if ref.get('truncated_before') else '') + ref.get('display_quote', ref['quote'])
         quote += '……' if ref.get('truncated_after') else ''
         note = ' · 节选' if ref.get('excerpt') else ''
         body.append(f'<article id="{ref["id"]}"><h3>{ref["id"]} · {title} · {layer}{note}</h3>'
