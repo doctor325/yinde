@@ -277,7 +277,7 @@ def evidence_packet(saved, sources):
             alias.update(id=f"E{len(packet['evidence']) + 1}", href=reader_href(alias))
             packet['evidence'].append(alias)
     elif order and (chronology := temporal_order.campaign_chronology(order, packet, sources)):
-        witnesses = list(chronology[0].values())[-2:]
+        witnesses = [ref for ref in chronology[0].values() if ref.get('side_evidence')]
         if sum(len(e['quote']) for e in evidence + witnesses) <= MAX_SOURCE_CHARS:
             for ref in witnesses:
                 evidence.append(dict(ref, id=f'E{len(evidence) + 1}', href=reader_href(ref),
