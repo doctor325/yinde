@@ -298,6 +298,10 @@ def _annal_matches(page_id, pair, sources):
                    r'[^。！？；]{0,16}?(?:执之|降之|来降)。'),
         re.compile(rf'{opponent}反。{_CYCLICAL_DAY}，[^。！？；]{{0,12}}?王{leader}讨之。'),
     )
+    yield from _dated_annal_matches(page_id, patterns, sources)
+
+
+def _dated_annal_matches(page_id, patterns, sources):
     page, blocks = sources.page(page_id)
     era = None
     number = 0
@@ -308,7 +312,8 @@ def _annal_matches(page_id, pair, sources):
         prose = simplified(narrative(original))
         if len(prose) != len(original):
             return
-        for paragraph in re.finditer(r'\S[^\r\n]*(?:\r?\n(?!\r?\n)[^\r\n]+)*', prose):
+        paragraphs = list(re.finditer(r'\S[^\r\n]*(?:\r?\n(?!\r?\n)[^\r\n]+)*', prose))
+        for para_index, paragraph in enumerate(paragraphs):
             text = paragraph[0]
             start = paragraph.start()
             if year := _ANNAL_YEAR.match(text):
@@ -321,9 +326,12 @@ def _annal_matches(page_id, pair, sources):
                 number, year_anchor = current, marker
             if not era:
                 continue
+            end = paragraphs[min(para_index + 1, len(paragraphs) - 1)].end()
             for event, pattern in enumerate(patterns):
-                for match in pattern.finditer(text):
-                    ranges = [era_anchor, year_anchor, [index, start + match.start(), start + match.end()]]
+                for match in pattern.finditer(prose, start, end):
+                    if match.start() >= paragraph.end():
+                        break
+                    ranges = [era_anchor, year_anchor, [index, match.start(), match.end()]]
                     ranges = list(dict.fromkeys(tuple(r) for r in ranges))
                     ref = {k: page[k] for k in (*IDENTITY, 'title', 'source_url')}
                     quotes = [blocks[b]['text'][lo:hi] for b, lo, hi in ranges]
@@ -332,10 +340,64 @@ def _annal_matches(page_id, pair, sources):
                     yield event, (era, number), sources.check(ref)
 
 
-def campaign_chronology(plan, packet, sources):
-    pair = _campaign_pair(plan, packet, sources)
-    if not pair or getattr(sources, 'library', None) is None:
+def _bound_witnesses(plan, packet, sources, opponent, enemy):
+    """Read a campaign credited to the biography subject and a dated sortie."""
+    victory = re.compile(rf'(?:^|(?<=[。\n]))\s*又?从(?:破|平){opponent}'
+                         r'(?:、[一-龥]{2,6})?，累?(?:迁|授|拜)[^。！？；]{1,14}。')
+    sortie = re.compile(
+        rf'(?:^|(?<=[。\n]))\s*(?P<era>[一-龥]{{2,4}}?)(?P<year>元|[一二三四五六七八九十]{{1,3}})年，'
+        rf'为[^。，]{{2,16}}总管，出[^。，]{{1,7}}，与{enemy}战，(?:走之|破之|败之)。'
+    )
+    for unit, text in _body(plan, packet, sources):
+        if simplified(unit['heading']) != plan['person']:
+            continue
+        for won in victory.finditer(text):
+            for fought in sortie.finditer(text):
+                year = fought['year']
+                if not re.fullmatch(r'元|[一二三四五六七八九]|[一二三四五六七八九]?十[一二三四五六七八九]?', year):
+                    continue
+                yield (_span(unit, won), _span(unit, fought)), (fought['era'], era_number(year))
+
+
+def _campaign_upper_bound(plan, packet, sources):
+    first, second = (_CAMPAIGN.fullmatch(plan[key]) for key in ('first', 'second'))
+    if not first or not second or first[1] not in _VICTORY or second[1] in _VICTORY or first[2] == second[2]:
         return None
+    opponent, enemy = first[2], second[2]
+    witnesses = list(_bound_witnesses(plan, packet, sources, opponent, enemy))
+    if len(witnesses) != 1:
+        return None
+    biography, (later_era, later_year) = witnesses[0]
+    # A terminal event bounds the earlier victory. The succession account
+    # explicitly links the old era to the new one, independently of page order.
+    death = re.compile(rf'(?<=[，。]){opponent}伏诛。')
+    succession = re.compile(
+        rf'皇太子即皇帝位。\s*{later_era}(?:元|[一二三四五六七八九十]{{1,3}})年，太上皇[^。！？；]{{1,30}}。'
+    )
+    # Succession and the new era may straddle adjacent paragraphs.
+    matches = [[], []]
+    for page_id in _annal_pages(biography[0]['book_id'], sources):
+        for event, date, ref in _dated_annal_matches(page_id, (death, succession), sources):
+            matches[event].append(((page_id, *date), ref))
+    if any(len(event) != 1 for event in matches):
+        return None
+    (last_possible, death_ref), (transition, transition_ref) = [event[0] for event in matches]
+    if (last_possible[:2] != transition[:2] or last_possible[2] >= transition[2]
+            or transition[1] == later_era):
+        return None
+    labels = ('随军击破对手', '后一次出兵纪年', '对手伏诛的纪年', '两年号之间的即位记载')
+    statement = (f'{plan["original_person"]}随军击破{opponent}的战事不晚于'
+                 f'{last_possible[1]}{last_possible[2]}年。本纪记{opponent}在该年伏诛。'
+                 f'这次作战早于传中{later_era}{later_year}年与{enemy}交战的记载。')
+    return dict(zip(labels, (*biography, death_ref, transition_ref))), (True, statement)
+
+
+def campaign_chronology(plan, packet, sources):
+    if getattr(sources, 'library', None) is None:
+        return None
+    pair = _campaign_pair(plan, packet, sources)
+    if not pair:
+        return _campaign_upper_bound(plan, packet, sources)
     biography = pair[0]
     matches = [[], []]
     for pid in _annal_pages(biography[0]['book_id'], sources):

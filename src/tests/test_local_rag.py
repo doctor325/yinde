@@ -42,6 +42,44 @@ def chunk(text, *, chunk_id=1, page_id=1, book_id='a', title='甲史/卷1',
 
 
 class LocalRag(unittest.TestCase):
+    def test_victory_bound_requires_a_dated_death_and_linked_succession(self):
+        from search import temporal_order
+
+        question = '《史记·赵甲列传》里，赵甲平定陈乙，是在讨伐丁国之后吗？'
+        biography = '又從破陳乙，累遷左將軍。\n\n建安三年，為通漠道行軍總管，出雲中，與丁國戰，走之。'
+        source = Sources([dict(kind='body', text=biography)])
+        source.library = object()
+        source.meta['book_id'] = 'KR2a0001'
+        packet = local_rag.evidence_packet(dict(query='', hits=[dict(
+            chunk=chunk(biography, book_id='KR2a0001', heading='趙甲'))]), source)
+        plan = temporal_order.parse(question)
+        original_page = source.page
+        cases = (
+            (True, '乙巳，陳乙伏誅。', '建安', True),
+            (True, '乙巳，詔誅陳乙。', '建安', False),
+            (True, '乙巳，陳乙伏誅。', '太康', False),
+            (False, '乙巳，陳乙伏誅。', '建安', False),
+        )
+        for has_era, fight, next_era, expected in cases:
+            anchor = '永安元年正月，赦。\n\n' if has_era else ''
+            annal = anchor + f'二年正月，{fight}\n\n三年正月，皇太子即皇帝位。\n\n{next_era}元年，太上皇徙居。'
+
+            def page(page_id):
+                if page_id == 1:
+                    return original_page(page_id)
+                return dict(source.meta, page_id=2), [dict(kind='body', text=annal)]
+
+            def check(ref):
+                _, blocks = page(ref['page_id'])
+                self.assertEqual(ref['quote'], ''.join(blocks[b]['text'][lo:hi] for b, lo, hi in ref['ranges']))
+                return ref
+
+            with (patch.object(source, 'page', side_effect=page),
+                  patch.object(source, 'check', side_effect=check),
+                  patch.object(temporal_order, '_annal_pages', return_value=[2])):
+                result = temporal_order.campaign_chronology(plan, packet, source)
+                self.assertEqual(result is not None, expected)
+
     def test_annal_years_follow_the_same_campaign_and_stage(self):
         from search.temporal_order import _annal_matches
 
