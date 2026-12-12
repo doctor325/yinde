@@ -182,6 +182,13 @@ def _conquest_pattern(target):
     return re.compile(rf'(?:攻克|攻取|克复|克|拔|取){target}(?=[，。])')
 
 
+def _conquest_in_biography(target):
+    direct = _conquest_pattern(target).pattern
+    same_city = (rf'(?:抵|至){target}，(?:败|破|击败)[^，。！？；\r\n]{{1,18}}，'
+                 r'(?:遂)?(?:克|拔|取)其城(?=[，。])')
+    return re.compile(rf'{direct}|{same_city}')
+
+
 def _command_patterns(plan, defeated, opponent):
     actor = rf'(?:{plan["person"]}|{plan["person"][1:]})'
     victory = re.compile(
@@ -260,6 +267,8 @@ _ANNAL_YEAR = re.compile(
     r'^\s*(?P<era>[一-龥]{2,4}?)?(?P<year>元|[一二三四五六七八九]?十[一二三四五六七八九]?|'
     r'[一二三四五六七八九])年(?=[春夏秋冬]?(?:闰)?[正一二三四五六七八九十冬腊]+月)'
 )
+_ANNAL_MONTH = re.compile(r'[春夏秋冬]?(?P<month>十[一二]?|[正一二三四五六七八九冬腊])月')
+_INLINE_MONTH = re.compile(r'(?:^|[。；\r\n])\s*(?:闰月|闰?' + _ANNAL_MONTH.pattern + ')')
 _CYCLICAL_DAY = r'[甲乙丙丁戊己庚辛壬癸][子丑寅卯辰巳午未申酉戌亥]'
 _CHRONOLOGY_LABELS = ('平定事件的传记原文', '对手全名', '出兵事件的传记原文',
                       '平定事件的本纪纪年', '出兵事件的本纪纪年')
@@ -327,7 +336,7 @@ def _annal_matches(page_id, pair, sources):
     yield from _dated_annal_matches(page_id, patterns, sources)
 
 
-def _dated_annal_matches(page_id, patterns, sources):
+def _dated_annal_matches(page_id, patterns, sources, *, include_month=False):
     page, blocks = sources.page(page_id)
     era = None
     number = 0
@@ -342,7 +351,8 @@ def _dated_annal_matches(page_id, patterns, sources):
         for para_index, paragraph in enumerate(paragraphs):
             text = paragraph[0]
             start = paragraph.start()
-            if year := _ANNAL_YEAR.match(text):
+            year = _ANNAL_YEAR.match(text)
+            if year:
                 current = era_number(year['year'])
                 marker = [index, start + year.start(), start + year.end()]
                 if year['era']:
@@ -352,18 +362,32 @@ def _dated_annal_matches(page_id, patterns, sources):
                 number, year_anchor = current, marker
             if not era:
                 continue
+            month = None
+            month_range = []
+            if include_month and (marker := _ANNAL_MONTH.match(text, year.end() if year else 0)):
+                numeral = marker['month']
+                month = {'正': 1, '冬': 11, '腊': 12}.get(numeral)
+                if month is None:
+                    month = era_number(numeral)
+                month_range = [[index, start + marker.start(), start + marker.end()]]
             end = paragraphs[min(para_index + 1, len(paragraphs) - 1)].end()
             for event, pattern in enumerate(patterns):
                 for match in pattern.finditer(prose, start, end):
                     if match.start() >= paragraph.end():
                         break
+                    month_end = month_range[0][2] if month_range else None
+                    has_month = (month_end is not None and month_end <= match.start()
+                                 and not _INLINE_MONTH.search(prose, month_end, match.start()))
                     ranges = [era_anchor, year_anchor, [index, match.start(), match.end()]]
+                    if has_month:
+                        ranges.insert(2, month_range[0])
                     ranges = list(dict.fromkeys(tuple(r) for r in ranges))
                     ref = {k: page[k] for k in (*IDENTITY, 'title', 'source_url')}
                     quotes = [blocks[b]['text'][lo:hi] for b, lo, hi in ranges]
                     ref.update(heading='本纪', ranges=[list(r) for r in ranges],
                                quote=''.join(quotes), display_quote='……'.join(quotes), side_evidence=True)
-                    yield event, (era, number), sources.check(ref)
+                    stamp = (era, number, month if has_month else None) if include_month else (era, number)
+                    yield event, stamp, sources.check(ref)
 
 
 def _bound_witnesses(plan, packet, sources, opponent, enemy):
@@ -455,7 +479,7 @@ def _conquest_chronology(plan, packet, sources):
              if simplified(unit['heading']) == plan['person']]
     biography = []
     for target in targets:
-        pattern = _conquest_pattern(target)
+        pattern = _conquest_in_biography(target)
         matches = {(unit['page_id'], *ref['ranges'][0]): ref
                    for unit, text in prose for match in pattern.finditer(text)
                    for ref in (_span(unit, match),)}
@@ -468,18 +492,25 @@ def _conquest_chronology(plan, packet, sources):
                 for target in targets]
     dates = [[], []]
     for page_id in _annal_pages(biography[0]['book_id'], sources):
-        for event, stamp, ref in _dated_annal_matches(page_id, patterns, sources):
+        for event, stamp, ref in _dated_annal_matches(page_id, patterns, sources, include_month=True):
             dates[event].append(((page_id, *stamp), ref))
     if any(len(found) != 1 for found in dates):
         return None
     (first, first_ref), (second, second_ref) = [found[0] for found in dates]
-    if first[:2] != second[:2] or first[2] == second[2]:
+    if first[:2] != second[:2]:
         return None
-    before = first[2] < second[2]
+    same_year = first[2] == second[2]
+    if same_year and (first[3] is None or second[3] is None or first[3] == second[3]):
+        return None
+    before = first[3] < second[3] if same_year else first[2] < second[2]
     direction = '之前' if before else '之后'
     person = plan['original_person']
-    statement = (f'本纪记{person}于{first[1]}{first[2]}年攻克{targets[0]}，'
-                 f'{second[1]}{second[2]}年攻克{targets[1]}。'
+    first_date, second_date = (
+        f'{era}{year}年' + (f'{month}月' if same_year else '')
+        for _, era, year, month in (first, second)
+    )
+    statement = (f'本纪记{person}于{first_date}攻克{targets[0]}，'
+                 f'{second_date}攻克{targets[1]}。'
                  f'攻克{targets[0]}在攻克{targets[1]}{direction}。')
     labels = ('第一处攻克原文', '第二处攻克原文', '第一处攻克纪年', '第二处攻克纪年')
     return dict(zip(labels, (*biography, first_ref, second_ref))), (before, statement)
