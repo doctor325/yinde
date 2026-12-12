@@ -42,6 +42,29 @@ def chunk(text, *, chunk_id=1, page_id=1, book_id='a', title='甲史/卷1',
 
 
 class LocalRag(unittest.TestCase):
+    def test_event_years_override_the_draft_only_with_comparable_dates(self):
+        question = '《史记·赵甲列传》里，赵甲入秦，是在出使齐国之后吗？'
+        raw = dict(status='answer', claims=[dict(text='入秦在后。', evidence_ids=['E1'])])
+        for text, status in (
+            ('永安三年，赵甲出使齐国。永安元年，赵甲入秦。', 'correction'),
+            ('永安元年，赵甲出使齐国。永安三年，赵甲入秦。', 'answer'),
+            ('永安元年，赵甲出使齐国。建元三年，赵甲入秦。', 'insufficient'),
+            ('永安元年，赵甲出使齐国。永安元年，赵甲入秦。', 'insufficient'),
+            ('永安元年，赵甲出使齐国。永安三年，赵乙入秦。', 'insufficient'),
+            ('永安元年，赵甲出使齐国。某曰：「永安三年，赵甲入秦。」', 'insufficient'),
+            ('永安元年，赵甲出使齐国。永安三年，赵甲入秦。永安五年，赵甲入秦。', 'insufficient'),
+        ):
+            with self.subTest(text=text):
+                source = Sources([dict(kind='body', text=text)])
+                source.meta['book_id'] = 'KR2a0001'
+                item = chunk(text, book_id='KR2a0001', heading='赵甲')
+                packet = local_rag.evidence_packet(dict(query=question, hits=[dict(chunk=item)]), source)
+                answer = local_rag.resolve_answer(raw, question, packet, source)
+                self.assertEqual(answer['status'], status)
+                self.assertEqual(bool(answer['claims']), status != 'insufficient')
+                if answer['claims']:
+                    self.assertEqual(len(answer['verified_support']), 2)
+
     def test_long_unbalanced_quote_keeps_a_bounded_excerpt(self):
         text = '甲' * 300 + '「' + '乙' * 3000 + '。' + '丙' * 300
         focus = '乙' * 80
