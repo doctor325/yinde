@@ -38,7 +38,12 @@ function phraseOnlyInQuotes(phrase, source) {
 
 function phraseExpansion(query, explicitStrategy, page, result) {
   if (explicitStrategy || page!==1 || result.mode!=='keyword' || !result.book_available
-      || result.biographies?.length || !/^\p{Script=Han}{6,48}$/u.test(query)) return '';
+      || result.biographies?.length) return '';
+  if (result.total===0 && /^\p{Script=Han}{4,5}$/u.test(query)
+      && /^\p{Script=Han}{2,3}[灭伐攻袭围破平败讨征]\p{Script=Han}{1,2}$/u.test(searchSimplified(query))) {
+    return 'empty';
+  }
+  if (!/^\p{Script=Han}{6,48}$/u.test(query)) return '';
   if (result.total===0) return 'empty';
   if (result.reference_expansion) return 'annotation';
   const hits=result.hits;
