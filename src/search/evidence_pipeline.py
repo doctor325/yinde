@@ -821,6 +821,9 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
 
     hits.sort(key=lambda h:(*priority(h),-h['context_relevance_score'],h['retrieval_rank']))
     source_order = _order_by_source(query, p, hits, priority)
+    if campaign := p.get('compact_campaign'):
+        from search.campaign_evidence import review_hits as review_campaigns
+        review_campaigns(conn, hits[:20], campaign)
     if activity.get('kind') == 'receipt':
         review_receipts(conn, activity, hits[:20], place_forms=activity_places)
     diagnostics=[dict(chunk_id=h['chunk']['chunk_id'], channel_ranks=h['channel_ranks'],

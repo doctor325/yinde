@@ -64,6 +64,14 @@ const receiptHtml=run('punctuatedSearchResults(result)');
 assert.ok(receiptHtml.includes('唐宪宗赞赏裴度识人'));
 assert.match(receiptHtml, /对象全名[\s\S]*#\/punctuated\/9\?block=3&start=0&end=2/);
 assert.match(receiptHtml, /本纪身份[\s\S]*#\/punctuated\/20\?block=7&start=2&end=8[^"]*&rev=99&sha=annal/);
+const conquest = fixture('甲書');
+conquest.hits[0].evidence_audit = {status:'clues_present', campaign_evidence:{message:'本传记载的进军与受降', citations:{
+  '受降结果':{quote:'甲公受降。',page_id:9,revision_id:8,source_sha256:'hash',ranges:[[3,4,9]]},
+}}};
+run('put')(conquest);
+const conquestHtml = run('punctuatedSearchResults(result)');
+assert.match(conquestHtml, /有原文依据[\s\S]*受降结果[\s\S]*甲公受降。/);
+assert.match(conquestHtml, /受降结果[\s\S]*#\/punctuated\/9\?block=3&start=4&end=9[^"]*&rev=8&sha=hash/);
 const experiment={...fixture('甲書'),mode:'relation',candidate_counts:{semantic:1,keyword:0},
   query_plan:{clues:[{text:'<script>'}]},relation_experiment:{selection:'baseline_fallback',candidate_scan:{truncated:true}}};
 run('globalThis.put=x=>{globalThis.result=x}')(experiment);

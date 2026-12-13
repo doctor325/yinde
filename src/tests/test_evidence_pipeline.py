@@ -1,8 +1,10 @@
 import json
+from contextlib import nullcontext
 from pathlib import Path
 import re
 import sqlite3
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -318,8 +320,13 @@ class Evidence(unittest.TestCase):
         self.assertTrue(all(not h['evidence_audit']['relation_verified'] for h in r['hits']))
         self.assertEqual(r['candidate_ids'],[1,2])
 
-    def test_compact_campaign_prioritizes_outcomes_without_confirming_them(self):
-        db, _ = self.evaluation_database()
+    def test_compact_campaign_prioritizes_and_cites_direct_outcomes(self):
+        db, earlier = self.evaluation_database()
+        library = sqlite3.connect(':memory:')
+        self.addCleanup(library.close)
+        library.row_factory = sqlite3.Row
+        library.execute('CREATE TABLE chapters(page_id, book_id, revision_id, source_sha256, title, '
+                        'source_url, license_url, attribution, blocks_json)')
         passages = [
             '甲公将伐乙国。',
             '客曰：「甲公灭乙国。」',
@@ -328,19 +335,30 @@ class Evidence(unittest.TestCase):
             '八月，甲公遂滅乙國。',
         ]
         for cid, text in enumerate(passages, 3):
-            c = chunk(text, cid)
+            c = chunk(text, cid, title='卷一', source_url='fixed')
             db.execute('INSERT INTO chunks VALUES(?,?,?,?,?)', (cid, 'a', 1, S.normalize(text), json.dumps(c)))
+        blocks = [dict(kind='heading', text='传')]
+        blocks.extend(dict(kind='body', text=text) for text in [*(c['text_orig'] for c in earlier), *passages])
+        library.execute('INSERT INTO chapters VALUES(?,?,?,?,?,?,?,?,?)',
+                        (1, 'a', 1, 'source', '卷一', 'fixed', 'license', 'attribution', json.dumps(blocks)))
 
         rerank = lambda query, texts: dict(scores=[10. if '将伐' in t else 0. for t in texts], ms=0)
-        result = E.evaluate('甲公滅乙國', db, [], [], book='a', rerank=rerank)
+        with patch('search.campaign_evidence.punctuated', SimpleNamespace(connect=lambda: nullcontext(library))):
+            result = E.evaluate('甲公滅乙國', db, [], [], book='a', rerank=rerank)
+            reversed_result = E.evaluate('乙国灭甲公', db, [], [], book='a', rerank=rerank)
         plan = result['query_plan']
         self.assertEqual([clue['text'] for clue in plan['clues']], ['甲公', '乙国'])
         self.assertEqual(plan['relation_groups'][0]['kind'], 'conquest')
         outcome, = [h for h in result['hits'] if 'campaign_outcome' in h['channels']]
         self.assertIs(result['hits'][0], outcome)
         self.assertEqual(outcome['evidence_focus']['text'], '甲公遂滅乙國')
-        self.assertEqual(outcome['evidence_audit']['status'], 'insufficient')
-        reversed_result = E.evaluate('乙国灭甲公', db, [], [], book='a', rerank=rerank)
+        audit = outcome['evidence_audit']
+        self.assertEqual(audit['status'], 'clues_present')
+        self.assertFalse(audit['relation_verified'])
+        event = audit['campaign_evidence']['citations']['结果原句']
+        self.assertEqual(event['quote'], '甲公遂滅乙國')
+        self.assertEqual(event['ranges'], [[7, 3, 9]])
+        self.assertTrue(all(h['evidence_audit']['status'] == 'insufficient' for h in result['hits'][1:]))
         self.assertFalse(any('campaign_outcome' in h['channels'] for h in reversed_result['hits']))
         self.assertNotIn('compact_campaign', E.parse('甲公灭乙国了吗'))
 

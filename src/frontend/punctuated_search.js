@@ -193,13 +193,25 @@ function punctuatedPolityEvidence(evidence, returnTo, advice=false) {
     </section>`;
 }
 
-function punctuatedActivityEvidence(evidence, returnTo) {
-  if (!evidence) return '';
-  const entries = Object.entries(evidence.citations).map(([label, ref]) => {
+function punctuatedEvidenceCitations(citations, returnTo) {
+  return Object.entries(citations).map(([label, ref]) => {
     const parts = ref.ranges.map(([block_index, start, end]) => ({block_index, start, end}));
     const href = punctuatedHitLink({...ref, parts}, returnTo);
     return `<dt>${esc(label)}</dt><dd>${readingTextHtml(ref.quote,{pb:false})} · <a href="${href}">定位原文</a></dd>`;
   }).join('');
+}
+
+function punctuatedCampaignEvidence(evidence, returnTo) {
+  if (!evidence) return '';
+  return `<section class="polity-evidence" data-status="supported">
+    <p><strong>有原文依据</strong> · ${esc(evidence.message)}</p>
+    <dl class="dissuasion-evidence">${punctuatedEvidenceCitations(evidence.citations, returnTo)}</dl>
+  </section>`;
+}
+
+function punctuatedActivityEvidence(evidence, returnTo) {
+  if (!evidence) return '';
+  const entries = punctuatedEvidenceCitations(evidence.citations, returnTo);
   const identity = evidence.identity;
   return `<section class="polity-evidence" data-status="supported">
     <p><strong>有原文依据</strong> · ${esc(evidence.person)}${esc(evidence.summary || '在这次围城中的行动')}</p>
@@ -272,6 +284,7 @@ function punctuatedSearchResults(result) {
       ${hit.channels?.includes('biography')?'<p class="quiet">按本纪记载的姓名与庙号找到</p>':''}
       <div class="blk-text">${readingTextHtml(c.text_orig,{pb:false})}</div>
       ${punctuatedPolityEvidence(evidence,returnTo,Boolean(hit.advice_evidence))}
+      ${punctuatedCampaignEvidence(hit.evidence_audit?.campaign_evidence,returnTo)}
       ${punctuatedActivityEvidence(hit.evidence_audit?.activity_evidence,returnTo)}
       ${c.status!=='readable'?`<p class="quiet">${esc(c.reason)}</p>`:''}
       ${pipeline||hit.semantic_score==null?'':`<p class="quiet">语义相似分 ${Number(hit.semantic_score).toFixed(3)}（不是正确概率）</p>`}
