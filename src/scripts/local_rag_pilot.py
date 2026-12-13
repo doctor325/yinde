@@ -1,9 +1,11 @@
-"""Replay a saved search in a local cited-interpretation prototype."""
+"""Run the local cited-interpretation prototype from a question or search snapshot."""
 import argparse
+from contextlib import closing
 import hashlib
 from html import escape
 import json
 from pathlib import Path
+import sqlite3
 import time
 from uuid import uuid4
 
@@ -75,34 +77,75 @@ def render(report):
     return '\n'.join(body)
 
 
+def _live_search(question):
+    from scripts.pipeline import config
+    from search import punctuated_search
+    from search.attested_places import ATTESTED_PLACES
+    from search.semantic_bridge import worker
+
+    try:
+        with closing(sqlite3.connect(config.DB_PATH.as_uri() + '?mode=ro', uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            return punctuated_search.run(question, mode='evidence', cur=db.cursor(),
+                                         place_attestations=ATTESTED_PLACES)
+    finally:
+        worker.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--saved-search', type=Path, required=True)
+    entry = parser.add_mutually_exclusive_group(required=True)
+    entry.add_argument('--saved-search', type=Path)
+    entry.add_argument('--direct', action='store_true', help='先查已指定史书的本纪，证据不足则进行原文检索')
     parser.add_argument('--question', action='append')
     parser.add_argument('--run', action='store_true', help='加载本机 Qwen3-4B 生成释读')
     args = parser.parse_args()
-    saved_path = args.saved_search.resolve()
-    if not saved_path.is_relative_to(ROOT):
-        parser.error('搜索快照必须位于项目内')
-    snapshot = saved_path.read_bytes()
-    saved = json.loads(snapshot)
-    questions = args.question or [saved['query']]
-    if any(not 1 <= len(question.strip()) <= 500 for question in questions):
-        parser.error('问题须为1至500字')
+    if args.direct:
+        questions = args.question or []
+        if len(questions) != 1 or not 1 <= len(questions[0].strip()) <= 300:
+            parser.error('--direct 需要一个 1 至 300 字的 --question')
+        report = dict(results=[])
+    else:
+        saved_path = args.saved_search.resolve()
+        if not saved_path.is_relative_to(ROOT):
+            parser.error('搜索快照必须位于项目内')
+        snapshot = saved_path.read_bytes()
+        saved = json.loads(snapshot)
+        questions = args.question or [saved['query']]
+        if any(not 1 <= len(question.strip()) <= 500 for question in questions):
+            parser.error('问题须为1至500字')
+        report = dict(saved_search=str(saved_path.relative_to(ROOT)),
+                      saved_search_sha256=hashlib.sha256(snapshot).hexdigest(), results=[])
     out = ROOT / 'src/data/local-rag-pilot' / uuid4().hex[:12]
     if not out.resolve().is_relative_to(ROOT):
         parser.error('输出目录必须位于项目内')
     out.mkdir(parents=True)
-    report = dict(saved_search=str(saved_path.relative_to(ROOT)),
-                  saved_search_sha256=hashlib.sha256(snapshot).hexdigest(),
-                  model='Qwen3-4B Q4_K_M', backend='CPU', results=[])
     print(str(out), flush=True)
     with punctuated.connect() as library:
         sources = Sources(None, library, {})
-        report['packet'] = packet = local_rag.evidence_packet(saved, sources)
+        started = time.perf_counter()
+        direct = local_rag.direct_order(questions[0], sources) if args.direct else None
+        if direct is not None:
+            packet, answer = direct
+            report.update(answer_path='annals', results=[dict(
+                question=questions[0], answer=answer, model_calls=0,
+                elapsed_ms=round((time.perf_counter()-started)*1000, 2))])
+        else:
+            if args.direct:
+                report['direct_check_ms'] = round((time.perf_counter()-started)*1000, 2)
+                saved = _live_search(questions[0])
+                snapshot = json.dumps(saved, ensure_ascii=False, indent=2).encode('utf8')
+                saved_path = out/'search.json'
+                saved_path.write_bytes(snapshot)
+                report.update(answer_path='search', search_ms=saved['elapsed_ms'],
+                              saved_search=str(saved_path.relative_to(ROOT)),
+                              saved_search_sha256=hashlib.sha256(snapshot).hexdigest())
+            packet = local_rag.evidence_packet(saved, sources)
+            report.update(model='Qwen3-4B Q4_K_M', backend='CPU')
+        report['packet'] = packet
         payload = json.dumps(packet, ensure_ascii=False, sort_keys=True).encode('utf8')
         report['packet_sha256'] = hashlib.sha256(payload).hexdigest()
-        if args.run and packet['evidence']:
+        if direct is None and args.run and packet['evidence']:
             try:
                 with LocalReader(model='qwen3-4b', timeout=120, log_dir=out) as reader:
                     report['startup_ms'] = reader.startup_ms
@@ -122,7 +165,7 @@ def main():
                             row['error'] = str(exc)
             except (RuntimeError, OSError, ValueError, KeyError) as exc:
                 report['startup_error'] = f'{type(exc).__name__} · {exc}'
-        elif args.run:
+        elif direct is None and args.run:
             report['results'] = [dict(question=q, model_calls=0, elapsed_ms=0,
                                      answer=dict(status='insufficient', claims=[])) for q in questions]
     (out/'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n', encoding='utf8')

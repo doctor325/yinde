@@ -42,6 +42,30 @@ def chunk(text, *, chunk_id=1, page_id=1, book_id='a', title='甲史/卷1',
 
 
 class LocalRag(unittest.TestCase):
+    def test_direct_order_requires_a_named_book_and_complete_annal_citations(self):
+        from search import temporal_order
+
+        question = '《明史》里，赵甲先攻克东城还是先攻克西城？'
+        source = Sources([dict(kind='body', text='克東城。克西城。')])
+        with patch.object(temporal_order, 'campaign_chronology') as chronology:
+            self.assertIsNone(local_rag.direct_order('赵甲先攻克东城还是先攻克西城？', source))
+            self.assertIsNone(local_rag.direct_order('《明史·赵甲传》里，赵甲先攻克东城还是先攻克西城？', source))
+            chronology.assert_not_called()
+            chronology.return_value = None
+            self.assertIsNone(local_rag.direct_order(question, source))
+
+            first = dict(source.meta, heading='', ranges=[[0, 0, 4]], quote='克東城。', side_evidence=True)
+            second = dict(source.meta, heading='', ranges=[[0, 4, 8]], quote='克西城。', side_evidence=True)
+            refs = dict(first=first, second=second)
+            chronology.return_value = refs, (True, '先克东城，后克西城。')
+            packet, answer = local_rag.direct_order(question, source)
+            self.assertEqual(answer['status'], 'answer')
+            self.assertEqual(answer['claims'][0]['evidence_ids'], ['E1', 'E2'])
+            self.assertEqual(packet['hit_ids'], [])
+
+            chronology.return_value = {**refs, 'second': dict(second, side_evidence=False)}, (True, '同一顺序。')
+            self.assertIsNone(local_rag.direct_order(question, source))
+
     def test_colloquial_conquest_keeps_place_and_event_stage(self):
         from search import temporal_order
 

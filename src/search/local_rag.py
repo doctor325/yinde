@@ -277,13 +277,36 @@ def evidence_packet(saved, sources):
             alias.update(id=f"E{len(packet['evidence']) + 1}", href=reader_href(alias))
             packet['evidence'].append(alias)
     elif order and (chronology := temporal_order.campaign_chronology(order, packet, sources)):
-        witnesses = [ref for ref in chronology[0].values() if ref.get('side_evidence')]
-        if sum(len(e['quote']) for e in evidence + witnesses) <= MAX_SOURCE_CHARS:
-            edition = evidence[0]['edition'] if evidence else '维基文库录入本 · 标点版'
-            for ref in witnesses:
-                evidence.append(dict(ref, id=f'E{len(evidence) + 1}', href=reader_href(ref),
-                                     layer='body', edition=edition, ranks=[], side_evidence=True))
+        _attach_annal_evidence(evidence, chronology[0].values())
     return packet
+
+
+def _attach_annal_evidence(evidence, refs):
+    witnesses = [ref for ref in refs if ref.get('side_evidence')]
+    if sum(len(e['quote']) for e in evidence + witnesses) > MAX_SOURCE_CHARS:
+        return
+    edition = evidence[0]['edition'] if evidence else '维基文库录入本 · 标点版'
+    for ref in witnesses:
+        evidence.append(dict(ref, id=f'E{len(evidence) + 1}', href=reader_href(ref),
+                             layer='body', edition=edition, ranks=[], side_evidence=True))
+
+
+def direct_order(question, sources):
+    """Use the same verification rules without search when a book is given."""
+    plan = temporal_order.parse(question)
+    if not plan or not plan['book'] or not plan['annals_only']:
+        return None
+    chronology = temporal_order.campaign_chronology(plan, {'evidence': []}, sources)
+    if chronology is None:
+        return None
+    refs, conclusion = chronology
+    packet = dict(evidence=[], omitted=[], hit_ids=[])
+    _attach_annal_evidence(packet['evidence'], refs.values())
+    draft = dict(status='insufficient', claims=[])
+    answer = _order_answer(draft, packet, sources, plan, refs, tuple(refs), conclusion)
+    if answer['status'] not in ('answer', 'correction'):
+        return None
+    return packet, answer
 
 
 def local_gift_frame(question):
@@ -588,6 +611,16 @@ def _reading_answer(raw, question, plan, packet, sources):
     return answer
 
 
+def _order_answer(raw, packet, sources, order, refs, labels, conclusion):
+    answer = _verify(raw, refs, labels, packet, sources)
+    if conclusion and not answer['missing_support']:
+        before, text = conclusion
+        ids = list(dict.fromkeys(ref['id'] for ref in answer['verified_support'].values()))
+        answer.update(status='answer' if order['before'] in (None, before) else 'correction',
+                      claims=[dict(text=text, evidence_ids=ids)])
+    return answer
+
+
 def resolve_answer(raw, question, packet, sources):
     """Resolve only claims backed by the available source witnesses."""
     if reading_plan := reading_grounding.frame(question):
@@ -604,13 +637,7 @@ def resolve_answer(raw, question, packet, sources):
             return _verify(raw, {}, ('可在同书核对且先后一致的两处纪年',), packet, sources)
         else:
             refs, labels, conclusion = temporal_order.review(order, packet, sources)
-        answer = _verify(raw, refs, labels, packet, sources)
-        if conclusion and not answer['missing_support']:
-            before, text = conclusion
-            ids = list(dict.fromkeys(ref['id'] for ref in answer['verified_support'].values()))
-            answer.update(status='answer' if order['before'] in (None, before) else 'correction',
-                          claims=[dict(text=text, evidence_ids=ids)])
-        return answer
+        return _order_answer(raw, packet, sources, order, refs, labels, conclusion)
     frame, fact = local_gift_frame(question), packet.get('gift_fact')
     if not frame or not fact or frame['anchor'] != fact['anchor']:
         return _comparison_answer(validate_answer(raw, packet, sources, question), question, packet)
