@@ -75,8 +75,10 @@ _STATE_CLS = "[" + "".join(s for s in STATES + STATES_EXTRA if len(s) == 1) + "]
 # 注意「一字」用的是**真的** U+4E00–U+9FFF 两个字符，不是转义序列：
 # 写成 "[\\u4e00-\\u9fff]" 会让 Python 把反斜杠原样交给 re，
 # 于是字符类变成 {\, u, 4, e, 0, -, 9, f} 这种垃圾，漢字一个都匹配不上。
-_PAT_FULL = re.compile(
-    _STATE_CLS + "([一-鿿])" + "([" + _TITLE + "])" + _NON_FOLLOW)
+_FULL_NAME = _STATE_CLS + "([一-鿿])" + "([" + _TITLE + "])"
+_PAT_FULL = re.compile(_FULL_NAME + _NON_FOLLOW)
+# A known corpus name can be followed by any character in the question.
+_PAT_QUERY_FULL = re.compile(_FULL_NAME)
 _PAT_TITLE = re.compile("[" + _TITLE + "]")
 # 两句短称（晉侯/齊侯/鄭伯/楚子/宋公，以及全称截出来的 齊桓公→桓公）**没有**
 # 正则：两字窗格的裸计数在建库扫描里直接数（见 _corpus_scan）。
@@ -437,7 +439,7 @@ def find_in_text(text: str, db_path: str | None = None
     if not text:
         return []
     # 全称与别名一起进模式；长词在前，保证最长匹配
-    vocab = set(known_entities(db_path))
+    vocab = set(known_entities(db_path)) if _PAT_QUERY_FULL.search(text) else set(_CURATED)
     for info in _CURATED.values():
         vocab.update(info["aliases"])
     pattern = "|".join(re.escape(w) for w in sorted(vocab, key=len, reverse=True))
