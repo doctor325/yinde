@@ -253,12 +253,33 @@ function navActive() {
 }
 let routeRevision = 0;
 let historyQaRequest = null;
+function setReaderBack(destination, label = "返回", throughHistory = false) {
+  const link = $("#readerBack");
+  if (!link) return;
+  link.hidden = !destination;
+  link.onclick = null;
+  if (!destination) {
+    link.removeAttribute("href");
+    return;
+  }
+  link.href = destination;
+  link.setAttribute("aria-label", label);
+  if (throughHistory) {
+    link.onclick = event => {
+      if (history.length <= 1 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      history.back();
+    };
+  }
+}
+
 async function route() {
   const revision = ++routeRevision;
   const hash = location.hash;
   cancelSearch();
   if (historyQaRequest) historyQaRequest.abort();
   historyQaRequest = null;
+  setReaderBack(null);
   navActive();
   const { seg, params } = parseHash();
   const view = $("#view");
@@ -1127,16 +1148,18 @@ window.expandBlock = async function (idx, dir, btn) {
 
 /* ================= 史料详情页（阅读式） ================= */
 async function passageView(id, params) {
-  const view = $("#view");
+  const view = $("#view"), revision = routeRevision;
+  setReaderBack("#/search", "返回上一页", true);
   view.classList.add("reading");
   let d;
   try { d = await api(`/api/passages/${id}`); }
-  catch (e) { view.classList.remove("reading");
+  catch (e) { if (revision !== routeRevision) return; view.classList.remove("reading");
     view.innerHTML = `<div class="card"><b>记录不存在</b><br>${esc(e.message)}<br>
       <a class="backlink" href="#/search">← 返回检索</a></div>`; return; }
   let ctx = null;
   try { ctx = await api(`/api/passages/${id}/context`); }
   catch (e) { /* 上下文端点失败时详情与数据面板仍可用 */ }
+  if (revision !== routeRevision) return;
   if (!ctx) {
     view.innerHTML = `<div class="card"><b>上下文不可用</b>（该记录可能刚被重建移除，或端点异常）<br>
       <a class="backlink" href="#/search">← 返回检索</a></div>`;
@@ -1150,8 +1173,7 @@ async function passageView(id, params) {
   const m = { ...d, book_title: it.book_title, file_name: it.file_name,
               sha256: it.file_sha256, special_chars: it.special_chars,
               source_ref: it.source_ref };
-  view.innerHTML = `<a class="backlink" href="javascript:history.back()">← 返回</a>
-    <div class="card" style="margin-top:8px">
+  view.innerHTML = `<div class="card">
       <div class="passage-top">
         <span class="hit-book">《${esc(it.book_title)}》</span>
         ${loc ? `<span class="hit-loc">${esc(loc)}</span>` : `<span class="chip structure">卷/篇暂无</span>`}
@@ -1612,17 +1634,20 @@ async function offsetOfRow(fileId, target) {
 }
 
 async function readView(fileId, params) {
-  const view = $("#view");
+  const view = $("#view"), revision = routeRevision;
   let f;
   try { f = await api(`/api/files/${fileId}`); }
-  catch (e) { view.innerHTML = `<div class="card">文件加载失败：${esc(e.message)}</div>`; return; }
+  catch (e) { if (revision === routeRevision) view.innerHTML = `<div class="card">文件加载失败：${esc(e.message)}</div>`; return; }
+  if (revision !== routeRevision) return;
+  setReaderBack(`#/book/${encodeURIComponent(f.book_id)}`, "返回书目");
   rv.id = fileId; rv.info = f; rv.anchorRow = params.row ? num(params.row) : null;
   const d0 = await api(`/api/files/${fileId}/passages?limit=1&offset=0`);
+  if (revision !== routeRevision) return;
   rv.total = num(d0.total);
   rv.offset = rv.anchorRow ? await offsetOfRow(fileId, rv.anchorRow) : 0;
+  if (revision !== routeRevision) return;
   rv.offset = Math.max(0, Math.min(rv.offset, Math.max(0, rv.total - 1)));
-  view.innerHTML = `<a class="backlink" href="#/book/${encodeURIComponent(f.book_id)}">← 返回书目</a>
-    <div class="card">
+  view.innerHTML = `<div class="card">
       <div class="passage-top"><b style="font-size:15px">${esc(f.file_name)}</b>
         <span class="quiet">${esc(f.book_id)}</span></div>
       <div class="quiet" style="margin-top:4px">按原文件连续阅读，保留正文与括注的区分。

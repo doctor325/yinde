@@ -9,7 +9,10 @@
 <body>
 <a class="skip-link" href="#view" onclick="event.preventDefault(); document.getElementById('view').focus()">跳到正文</a>
 <header class="top">
-  <a class="brand" href="#/">引得</a>
+  <div class="header-start">
+    <a id="readerBack" class="reader-back" aria-label="返回" hidden><span aria-hidden="true">←</span><span class="reader-back-text">返回</span></a>
+    <a class="brand" href="#/">引得</a>
+  </div>
   <nav aria-label="主导航">
     <a href="#/search" data-nav="search">检索</a>
     <a href="#/books" data-nav="books">书库</a>

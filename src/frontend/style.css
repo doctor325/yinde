@@ -31,6 +31,17 @@ header.top {
 }
 .brand { font-size: 20px; font-weight: 700; letter-spacing: 2px; color: var(--accent); text-decoration: none;
   font-family: var(--serif); }
+.header-start { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+.reader-back:not([hidden]) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-width: 44px; min-height: 44px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 6px; color: var(--accent);
+  background: var(--paper); text-decoration: none; font-size: 14px; white-space: nowrap;
+}
+.reader-back:hover { background: var(--paper2); border-color: var(--accent-soft); }
+@media (max-width: 420px) {
+  .reader-back-text { display: none; }
+}
 nav { display: flex; gap: 4px; flex-wrap: wrap; }
 nav a { color: var(--ink2); text-decoration: none; padding: 4px 12px; border-radius: 6px; font-size: 15px; }
 nav a:hover { background: var(--paper2); color: var(--ink); }

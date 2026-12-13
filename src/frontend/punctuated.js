@@ -151,9 +151,15 @@ async function punctuatedView(pageId, params, revision) {
     const locations = punctuatedLocations(d, params);
     const quote = punctuatedLocatedQuote(d.blocks, locations);
     const missedLocation = (params.block != null || params.ranges != null) && !locations.size;
-    const back=typeof params.back==='string' && /^#\/(?:search|semantic|history-qa)(?:\?|$)/.test(params.back)
-      ? `<a class="btn" href="${esc(params.back)}">← 返回搜索结果</a>` : '';
-    view.innerHTML = `<div class="controls">${back}<a class="backlink" href="#/punctuated?${qs({book:d.book_id})}">← 返回本书目录</a>${quote ? punctuatedCitation(d,quote.text,quote.layer) : ''}</div>
+    const back = typeof params.back === 'string' ? params.back : '';
+    const fromSearch = /^#\/(?:search|semantic|history-qa)(?:\?|$)/.test(back);
+    const directory = `#/punctuated?${qs({book:d.book_id})}`;
+    const fromDirectory = back.startsWith('#/punctuated?')
+      && new URLSearchParams(back.slice('#/punctuated?'.length)).get('book') === d.book_id;
+    setReaderBack(fromSearch || fromDirectory ? back : directory, fromSearch ? '返回搜索结果' : '返回本书目录');
+    const directoryLink = fromSearch ? `<a class="backlink" href="${directory}">本书目录</a>` : '';
+    const citation = quote ? punctuatedCitation(d,quote.text,quote.layer) : '';
+    view.innerHTML = `${directoryLink || citation ? `<div class="controls">${directoryLink}${citation}</div>` : ''}
       <div class="page-heading"><p class="eyebrow">维基文库录入本 · 独立版本</p><h1>${esc(d.title)}</h1></div>
       <p class="collection-note">按该来源的标点显示，未逐字校勘；与原收录底本可能有异文。顶部可切换原文与简体阅读。</p>
       <p>${punctuatedSourceLink(d.source_url,'来源固定版本')} · ${punctuatedSourceLink(d.history_url,'贡献者与修订历史')} · ${punctuatedSourceLink(d.license_url,'CC BY-SA 4.0')}</p>
@@ -186,12 +192,13 @@ async function punctuatedView(pageId, params, revision) {
   const d = await api(`/api/punctuated/chapters?book=${encodeURIComponent(params.book)}&q=${encodeURIComponent(params.q || '')}&page=${encodeURIComponent(params.page || 1)}`);
   if (revision !== routeRevision) return;
   const name = esc(d.book.title), current = num(d.page);
+  const returnTo = location.hash;
   view.innerHTML = `<a class="backlink" href="#/punctuated">← 标点本书库</a><div class="page-heading"><h1>《${name}》</h1>
     <div class="punctuated-inventory">${punctuatedInventory(d.book)}</div></div>
     <p class="collection-note">这里查找标点正文的连续词句，支持简繁输入。短篇、低标点和来源排版异常的篇目可从目录打开。</p>
     <form id="punctuatedSearch" class="controls"><input id="punctuatedQuery" aria-label="查找本书原文" maxlength="100" value="${esc(params.q || '')}" placeholder="查找本书原文词句">
       <button class="btn primary" type="submit">查找</button><a class="btn" href="#/punctuated?${qs({book:params.book})}">全部篇目</a></form>
-    <div class="file-list">${d.rows.map(r => `<a class="file-item" href="#/punctuated/${num(r.page_id)}"><strong>${esc(r.title)}</strong>
+    <div class="file-list">${d.rows.map(r => `<a class="file-item" href="#/punctuated/${num(r.page_id)}?${qs({back:returnTo})}"><strong>${esc(r.title)}</strong>
       <small>${r.status === 'readable' ? '有标点 · 未逐字校勘' : r.status === 'insufficient_punctuation' ? '可打开 · 短篇或低标点' : r.status === 'partial_render' ? '可打开 · 来源排版异常' : '已下载 · 阅读转换未完成'}</small></a>`).join('') || '<p>当前标点正文未找到该词句。</p>'}</div>
     <div class="controls">${current > 1 ? `<a class="btn" href="#/punctuated?${qs({book:params.book,q:params.q,page:current-1})}">上一页</a>` : ''}
       <span>共 ${num(d.total)} 篇 · 第 ${current} 页</span>
