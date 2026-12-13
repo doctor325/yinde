@@ -8,7 +8,7 @@ import math
 import re
 import time
 from search import advocacy_recall, annal_events, event_attachment, event_recall, execution_recall, punctuated_relevance as R, punctuated_search as S, source_catalog, zh
-from search import activity_context, colloquial_advocacy, reward_recall
+from search import activity_context, campaign_recall, colloquial_advocacy, reward_recall
 
 VERSION = 'context-evidence-v2'
 # Each independent channel keeps its own quota before deduplication. A shared
@@ -102,6 +102,14 @@ def parse(query, *, include_activity=True):
     text=zh.to_simplified(query)
     if include_activity and (activity_plan := _activity_plan(text)):
         return activity_plan
+    if campaign := campaign_recall.parse(text):
+        p = R.plan(campaign['person'])
+        clues = [dict(text=term, forms=[S.normalize(term)], scope_titles=[])
+                 for term in (campaign['person'], campaign['target'])]
+        p.update(clues=clues, subject=clues[:1], constraints=clues[1:], answer_slots=[],
+                 relation_groups=[dict(kind='conquest', terms=['灭', '平', '亡国', '降'])],
+                 compact_campaign=campaign, general_departure=None, unsupported=False, pipeline_version=VERSION)
+        return p
     colloquial = colloquial_advocacy.parse(text)
     if colloquial:
         p = R.plan(colloquial['person'])
@@ -230,6 +238,8 @@ def admit(channels):
                     value['campaign_context'] = h['campaign_context']
                 if name == 'reward_recall':
                     value.update(reward_focus=h['reward_focus'], reward_context=h['reward_context'])
+                if name == 'campaign_outcome':
+                    value['campaign_focus'] = h['campaign_focus']
                 if name == 'source_reading':
                     value['reading_support'] = h['reading_support']
                 if name == 'named_chapter':
@@ -708,6 +718,8 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
     channels=(('attached_event',attached_events),('biography_context',biography_context),
               ('semantic',dense),('lexical',literal),('relation',relation_ranked),
               ('biography',biography),('annal_event',event_hits),('grounded',fallback))
+    if (campaign := p.get('compact_campaign')) and (outcomes := campaign_recall.candidates(conn, campaign, subject)):
+        channels = (('campaign_outcome', outcomes), *channels)
     if activity_hits:
         channels = (('activity_trigger', activity_hits), *channels)
     if reward_hits:
@@ -749,7 +761,7 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
                                            answer_slot_evidence={'activity': [linked['citations']['当时行动']['quote']]})
         # Center the pairwise comparison on the event sentence. Large unrelated
         # annal entries next to a six-character event used to dominate scoring.
-        f=h['evidence_focus']=h.get('reward_focus') or focus(c,p)
+        f=h['evidence_focus']=h.get('reward_focus') or h.get('campaign_focus') or focus(c,p)
         attachment = next(iter(h['evidence_audit']['attached_evidence']), None)
         if attachment and attachment.get('kind') == 'advocacy':
             event=attachment['event']
@@ -802,6 +814,7 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
             'reading_support' not in h,
             'quoted_context' not in h['channels'],
             'named_chapter' not in h['channels'],
+            'campaign_outcome' not in h['channels'],
             {'supported': 0, 'different_roles': 1}.get(h.get('advice_evidence', {}).get('status'), 2),
             h['evidence_audit']['status'] != 'clues_present',
         )

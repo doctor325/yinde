@@ -318,6 +318,32 @@ class Evidence(unittest.TestCase):
         self.assertTrue(all(not h['evidence_audit']['relation_verified'] for h in r['hits']))
         self.assertEqual(r['candidate_ids'],[1,2])
 
+    def test_compact_campaign_prioritizes_outcomes_without_confirming_them(self):
+        db, _ = self.evaluation_database()
+        passages = [
+            '甲公将伐乙国。',
+            '客曰：「甲公灭乙国。」',
+            '甲公未灭乙国。',
+            '丙侯灭乙国，甲公闻之。',
+            '八月，甲公遂滅乙國。',
+        ]
+        for cid, text in enumerate(passages, 3):
+            c = chunk(text, cid)
+            db.execute('INSERT INTO chunks VALUES(?,?,?,?,?)', (cid, 'a', 1, S.normalize(text), json.dumps(c)))
+
+        rerank = lambda query, texts: dict(scores=[10. if '将伐' in t else 0. for t in texts], ms=0)
+        result = E.evaluate('甲公滅乙國', db, [], [], book='a', rerank=rerank)
+        plan = result['query_plan']
+        self.assertEqual([clue['text'] for clue in plan['clues']], ['甲公', '乙国'])
+        self.assertEqual(plan['relation_groups'][0]['kind'], 'conquest')
+        outcome, = [h for h in result['hits'] if 'campaign_outcome' in h['channels']]
+        self.assertIs(result['hits'][0], outcome)
+        self.assertEqual(outcome['evidence_focus']['text'], '甲公遂滅乙國')
+        self.assertEqual(outcome['evidence_audit']['status'], 'insufficient')
+        reversed_result = E.evaluate('乙国灭甲公', db, [], [], book='a', rerank=rerank)
+        self.assertFalse(any('campaign_outcome' in h['channels'] for h in reversed_result['hits']))
+        self.assertNotIn('compact_campaign', E.parse('甲公灭乙国了吗'))
+
     def test_reference_requires_a_citation_or_comparison_at_the_match(self):
         phrase = '甲公破敌于城'
         for text in (
