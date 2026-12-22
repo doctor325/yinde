@@ -14,9 +14,9 @@ from search import punctuated, zh
 VERSION = 'punctuated-chunks-v1'
 MAX_CHARS = 240
 OVERLAP = 40
-# Windows script conversion leaves this common traditional function word intact.
+# Windows script conversion leaves some attested historical character forms intact.
 # Apply only to lookup expressions, never to quotations or source identities.
-LOOKUP_EQUIVALENTS = (('於','于'),)
+LOOKUP_EQUIVALENTS = (('於','于'), ('衞','卫'))
 
 
 def folder():
@@ -34,14 +34,25 @@ def normalize(text):
                    if unicodedata.category(c)[0] in 'LN')
 
 
+def lookup_text(text):
+    for old, new in LOOKUP_EQUIVALENTS:
+        text = text.replace(old, new)
+    return text
+
+
+def lookup_expression(column, term):
+    # Existing indexes keep the original derived script forms. The same fold
+    # must be applied to both sides of the LIKE predicate, on demand.
+    for old, new in LOOKUP_EQUIVALENTS:
+        if new in term:
+            column = f"replace({column},'{old}','{new}')"
+    return column
+
+
 def tokens(query):
     if not isinstance(query, str) or not 1 <= len(query.strip()) <= 300:
         raise ValueError('检索内容须为1至300字')
-    def lookup(t):
-        t = normalize(t)
-        for old,new in LOOKUP_EQUIVALENTS:t=t.replace(old,new)
-        return t
-    terms = list(dict.fromkeys(lookup(t) for t in query.split()))
+    terms = list(dict.fromkeys(lookup_text(normalize(t)) for t in query.split()))
     terms = [t for t in terms if t]
     if not terms or len(terms) > 12:
         raise ValueError('请输入文字，最多12组空格分隔的词句')
@@ -151,9 +162,7 @@ def lexical(conn, query, book=None, page=1, page_size=20, *, exists_only=False, 
         where.append('chunk_fts MATCH ?')
         args.append(' AND '.join('"'+t.replace('"','""')+'"' for t in longer))
     for term in literal_terms:
-        expression = 'c.search_text'
-        for old,new in LOOKUP_EQUIVALENTS:
-            if new in term:expression=f"replace({expression},'{old}','{new}')"
+        expression = lookup_expression('c.search_text', term)
         where.append(expression+' LIKE ?')
         args.append('%'+term+'%')  # normalize retained only letters/numbers.
     source_pages = []

@@ -52,8 +52,10 @@ def chapters(book_id, query='', page=1):
         where, args = ['book_id=?'], [book_id]
         if query.strip():
             # Literal contains, including punctuation. Script forms are derived only.
-            term = zh.to_simplified(query.strip()).replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
-            where += ["status='readable'", "search_text LIKE ? ESCAPE '\\'"]
+            from search.punctuated_search import lookup_expression, lookup_text
+            term = lookup_text(zh.to_simplified(query.strip())).replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+            expression = lookup_expression('search_text', term)
+            where += ["status='readable'", f"{expression} LIKE ? ESCAPE '\\'"]
             args += ['%' + term + '%']
         condition = ' AND '.join(where)
         total = c.execute('SELECT COUNT(*) FROM chapters WHERE ' + condition, args).fetchone()[0]

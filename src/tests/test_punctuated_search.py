@@ -70,6 +70,35 @@ class Search(unittest.TestCase):
         self.assertGreater(S.lexical(self.db,'東都')['total'],0)
         self.assertGreater(S.lexical(self.db,'遷')['total'],0)
 
+    def test_historical_surname_glyph_equivalence_keeps_original_text(self):
+        # Model an existing index with both historical spellings and a
+        # similarly written but different surname. No index rebuild required.
+        originals = ('衞青還軍。', '衛青還軍。', '衞青出塞。', '韋青還軍。')
+        for cid, text in enumerate(originals, 10000):
+            chunk = dict(self.chunks[0], chunk_id=cid, text_orig=text)
+            self.db.execute('INSERT INTO chunks VALUES(?,?,?,?,?)',
+                            (cid, 'a', 1, S.normalize(text), json.dumps(chunk)))
+        self.db.execute("INSERT INTO chunk_fts(chunk_fts) VALUES('rebuild')")
+        for query in ('卫青', '衛青', '衞青'):
+            result = S.lexical(self.db, query, page_size=2)
+            self.assertEqual(result['total'], 3)
+            self.assertEqual([h['chunk']['text_orig'] for h in result['hits']], list(originals[:2]))
+            self.assertEqual(S.lexical(self.db, query, page=2, page_size=2)['hits'][0]['chunk']['text_orig'], originals[2])
+        for query in ('卫青还军', '衞青還軍', '衛青 還軍'):
+            result = S.lexical(self.db, query, book='a')
+            self.assertEqual(result['total'], 2)
+        self.assertEqual(S.lexical(self.db, '衛青', book='b')['total'], 0)
+        from contextlib import nullcontext
+        self.db.executescript('''ALTER TABLE chapters ADD COLUMN sort_number INTEGER;
+            ALTER TABLE chapters ADD COLUMN punctuation_count INTEGER;
+            ALTER TABLE chapters ADD COLUMN body_chars INTEGER;
+            ALTER TABLE chapters ADD COLUMN search_text TEXT;
+            UPDATE chapters SET status='readable', sort_number=1, punctuation_count=1, body_chars=3, search_text='衞青。';''')
+        with patch.object(S.punctuated, 'connect', side_effect=lambda: nullcontext(self.db)):
+            for query in ('卫青', '衛青', '衞青'):
+                self.assertEqual(S.punctuated.chapters('a', query)['total'], 1)
+                self.assertEqual(S.punctuated.chapters('b', query)['total'], 0)
+
     def test_book_filter_and_missing_edition(self):
         self.assertEqual(S.lexical(self.db,'甲乙丙','b')['total'],0)
         self.assertFalse(S.lexical(self.db,'甲乙丙','uncollected')['book_available'])
