@@ -70,6 +70,18 @@ class Search(unittest.TestCase):
         self.assertGreater(S.lexical(self.db,'東都')['total'],0)
         self.assertGreater(S.lexical(self.db,'遷')['total'],0)
 
+    def test_reviewed_lookup_groups_and_mixed_forms(self):
+        from search.variants import GLYPH_GROUPS, term_variants
+        for group in GLYPH_GROUPS:
+            for c in group:
+                self.assertEqual(S.tokens(c), [group[0]], c)
+                self.assertTrue(set(group).issubset(term_variants(c)))
+        self.assertTrue({'衞茲', '衛兹', '衞兹'}.issubset(term_variants('卫兹')))
+        self.assertLessEqual(len(term_variants('吴卫镇会远录')), 32)
+        for a, b in ('濬浚', '甯宁', '淩凌', '衛韋'):
+            self.assertNotEqual(S.tokens(a), S.tokens(b))
+            self.assertNotIn(b, term_variants(a))
+
     def test_historical_surname_glyph_equivalence_keeps_original_text(self):
         # Model an existing index with both historical spellings and a
         # similarly written but different surname. No index rebuild required.

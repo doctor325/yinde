@@ -30,6 +30,12 @@ from search import dual_text
 from search import zh
 
 
+# Reviewed lookup spellings, canonical first. Keep frontend/engine/variants.js in sync.
+# These forms support retrieval only, never identity or source rewriting.
+GLYPH_GROUPS = "卫衛衞 高髙 吴吳呉 群羣 峰峯 真眞 黑黒 富冨 远遠逺 会會㑹 镇鎮鎭 录錄録 教敎 乡鄉鄕 产產産 乘乗 既旣 每毎 床牀 釜釡 为為爲".split()
+_GLYPHS = {ch: group for group in GLYPH_GROUPS for ch in group}
+
+
 def term_variants(term: str) -> list[str]:
     """返回该词的等价字形（含原词，去重、保序）。
 
@@ -50,6 +56,20 @@ def term_variants(term: str) -> list[str]:
     simp = dual_text.simplify(t)["text"]
     if simp and simp not in out:
         out.append(simp)
+    # Include mixed spellings without an unbounded Cartesian product.
+    # Leave ordinary script-only terms on their existing path.
+    if len(t) <= 32 and any(c in _GLYPHS for c in t):
+        for i, char in enumerate(t):
+            choices = _GLYPHS.get(char) or ''.join(v[i] for v in out if len(v) == len(t))
+            for base in tuple(out):
+                if len(base) != len(t):
+                    continue
+                for form in dict.fromkeys(choices):
+                    variant = base[:i] + form + base[i+1:]
+                    if variant not in out:
+                        out.append(variant)
+                        if len(out) >= 32:
+                            return out
     return out
 
 

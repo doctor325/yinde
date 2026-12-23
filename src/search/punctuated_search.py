@@ -10,13 +10,16 @@ import time
 import unicodedata
 
 from search import punctuated, zh
+from search.variants import GLYPH_GROUPS
 
 VERSION = 'punctuated-chunks-v1'
 MAX_CHARS = 240
 OVERLAP = 40
 # Windows script conversion leaves some attested historical character forms intact.
 # Apply only to lookup expressions, never to quotations or source identities.
-LOOKUP_EQUIVALENTS = (('於','于'), ('衞','卫'))
+LOOKUP_EQUIVALENTS = (('於', '于'),) + tuple(
+    (group[-1], group[0]) for group in GLYPH_GROUPS
+)
 
 
 def folder():
@@ -171,25 +174,28 @@ def lexical(conn, query, book=None, page=1, page_size=20, *, exists_only=False, 
         source_pages = sorted({volume['page_id'] for e in identity
                                for volume in (e,*e.get('continuations', ()))})
         placeholders = ','.join('?' for _ in source_pages)
-        person_terms = ['c.search_text LIKE ?', 'c.search_text LIKE ?']
-        args.extend(['%'+normalize(title)+'%', '%'+normalize(name)+'%'])
+        def alias_condition(alias):
+            term = lookup_text(normalize(alias))
+            args.append('%' + term + '%')
+            return lookup_expression('c.search_text', term) + ' LIKE ?'
+
+        person_terms = [alias_condition(title), alias_condition(name)]
         if not any(entry.get('short_titles') for entry in identity):
-            person_terms.append(f'(c.page_id IN ({placeholders}) AND c.search_text LIKE ?)')
-            args.extend([*source_pages, '%'+normalize(title[1:])+'%'])
+            args.extend(source_pages)
+            person_terms.append(f'(c.page_id IN ({placeholders}) AND {alias_condition(title[1:])})')
         else:
             # Catalog-backed epithets may be shared across dynasties or editions.
             for entry in identity:
                 forms = entry.get('short_titles', ())
                 if not forms:
                     continue
-                matching = ' OR '.join('c.search_text LIKE ?' for _ in forms)
                 for volume in (entry, *entry.get('continuations', ())):
                     if not volume.get('source_sha256'):
                         continue
+                    args.extend([volume['page_id'], volume['revision_id'], volume['source_sha256']])
+                    matching = ' OR '.join(alias_condition(form) for form in forms)
                     person_terms.append(f"(c.page_id=? AND json_extract(c.payload,'$.revision_id')=? "
                                         f"AND json_extract(c.payload,'$.source_sha256')=? AND ({matching}))")
-                    args.extend([volume['page_id'], volume['revision_id'], volume['source_sha256'],
-                                 *('%'+normalize(form)+'%' for form in forms)])
         where.append('(' + ' OR '.join(person_terms) + ')')
     if book:
         where.append('c.book_id=?');args.append(book)

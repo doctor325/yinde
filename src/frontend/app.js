@@ -849,6 +849,7 @@ async function doSearch(page, record = false) {
   const rp = { q: searchState.q, book: searchState.book, edition: searchState.edition, source: 'original',
                page: searchState.page, page_size: searchState.pageSize,
                mode: searchState.mode, text: searchState.text };
+  if (window.YindeEngine?.variants?.needsGlyphExpansion?.(rp.q)) rp.variants = 1;
   history.replaceState(null, "", `#/search?${qs(rp)}`);
   const request = {
     controller: new AbortController(), box, hash: location.hash, revision: routeRevision,

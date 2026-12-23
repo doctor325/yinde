@@ -22,6 +22,11 @@
 (function (NS) {
   "use strict";
 
+  const glyphs = new Map();
+  for (const group of "卫衛衞 高髙 吴吳呉 群羣 峰峯 真眞 黑黒 富冨 远遠逺 会會㑹 镇鎮鎭 录錄録 教敎 乡鄉鄕 产產産 乘乗 既旣 每毎 床牀 釜釡 为為爲".split(" ")) {
+    for (const ch of group) glyphs.set(ch, group);
+  }
+
   /** 一个词的等价字形（含原词，去重、保序）。
    *
    *  两个方向都试：`toTraditional` 覆盖「用户打简体」，`toSimplified` 覆盖
@@ -35,6 +40,23 @@
     if (conv && conv !== t && out.indexOf(conv) < 0) out.push(conv);
     const simp = NS.dualText.simplify(t).text;
     if (simp && simp !== t && out.indexOf(simp) < 0) out.push(simp);
+    const chars = [...t];
+    if (chars.length <= 32 && chars.some(ch => glyphs.has(ch))) {
+      for (const [i, ch] of chars.entries()) {
+        const bases = out.map(v => [...v]).filter(v => v.length === chars.length);
+        const choices = new Set(glyphs.get(ch) || bases.map(v => v[i]));
+        for (const base of bases) {
+          for (const form of choices) {
+            base[i] = form;
+            const variant = base.join("");
+            if (!out.includes(variant)) {
+              out.push(variant);
+              if (out.length >= 32) return out;
+            }
+          }
+        }
+      }
+    }
     return out;
   }
 
@@ -74,6 +96,10 @@
     return termVariantsMany(queryTokens(raw));
   }
 
-  NS.variants = { termVariants, termVariantsMany, queryTokens, queryVariants,
+  function needsGlyphExpansion(query) {
+    return query.split(/\s+/).some(t => [...t].length <= 32 && [...t].some(ch => glyphs.has(ch)));
+  }
+
+  NS.variants = { needsGlyphExpansion, termVariants, termVariantsMany, queryTokens, queryVariants,
     keywordGroups, scanGroups };
 })(window.YindeEngine = window.YindeEngine || {});
