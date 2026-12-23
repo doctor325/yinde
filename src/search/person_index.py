@@ -34,7 +34,9 @@ def openings(row):
             continue
         stop = text.find('。', match.end()-1, start+100)
         end = stop+1 if stop >= 0 else match.end()-1
-        yield dict(name=name, courtesy=match[1], quote=text[start:end],
+        scope_end = next((j for j in range(i+2, len(blocks))
+                          if blocks[j].get('kind') == 'heading'), len(blocks))
+        yield dict(scope_end=scope_end, name=name, courtesy=match[1], quote=text[start:end],
                    parts=[dict(block_index=i+1, start=start, end=end)],
                    **{k: row[k] for k in ('page_id','title','book_id','revision_id','source_sha256')})
 

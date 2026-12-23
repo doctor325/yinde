@@ -733,6 +733,11 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
         channels = (('quoted_context', quoted_hits), *channels)
     hits=admit(channels);texts=[]
     p = activity_plan or p
+    from search import person_recall
+    extra = person_recall.candidates(conn, p, book)
+    person_recall.attach(hits, extra, RERANK_REQUEST_LIMIT)
+    if extra:
+        channels = (*channels, ('person_opening', [dict(chunk=c) for c, _ in extra]))
     from search import biography_office, patient_references
     biography_pages={}
     candidate_ids=[h['chunk']['chunk_id'] for h in hits]
@@ -771,6 +776,8 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
             f=h['evidence_focus']=dict(start=observation['start'],end=observation['end'],
                                        text=observation['quote'],selected=True)
         text=c['book_title']+' '+c.get('heading','')+'\n当前原文：'+f['text']
+        if opening := h.get('person_opening'):
+            text = '传记开篇：' + opening['quote'] + '\n' + text
         before=c['text_orig'][max(0,f['start']-60):f['start']]
         after=c['text_orig'][f['end']:f['end']+60]
         prev=[n['text_orig'][-60:] for n in neighbors if n['chunk_id']<c['chunk_id']]

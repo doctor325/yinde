@@ -24,3 +24,18 @@ class OpeningTests(unittest.TestCase):
         self.assertFalse(self.rows(text, revision=None))
         self.assertFalse(self.rows('甲丙字子明。'))
         self.assertFalse(self.rows('甲乙之子丁字子明。'))
+
+    def test_recall_scope_and_role_boundary(self):
+        from search import person_recall as R
+        entry, = self.rows('甲乙字子明。')
+        chunk = dict(entry, heading='甲乙', layer='body', chunk_id=42, text_orig='甲乙貶丁丙。')
+        self.assertTrue(R.in_scope(chunk, entry))
+        for change in [dict(heading='丁丙'), dict(revision_id=13), dict(layer='annotation'),
+                       dict(parts=[dict(block_index=entry['scope_end'])])]:
+            self.assertFalse(R.in_scope(dict(chunk, **change), entry))
+        audit = dict(status='unconfirmed')
+        hits = [dict(chunk=chunk, channels=['semantic'], channel_ranks={}, evidence_audit=audit)]
+        R.attach(hits, [(chunk, entry), (dict(chunk, chunk_id=43), entry)], 1)
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]['evidence_audit'], {'status':'unconfirmed'})
+        self.assertEqual(hits[0]['person_opening'], entry)
