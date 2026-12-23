@@ -1,7 +1,8 @@
 """Retrieve event leads inside an attested biography, without resolving event roles."""
 import json
+import re
 
-from search import person_index, zh
+from search import event_attachment, person_index, zh
 
 
 def candidates(conn, plan, book=None):
@@ -54,3 +55,34 @@ def attach(hits, extra, limit):
         hit['channels'].append('person_opening')
         hit['channel_ranks']['person_opening'] = rank
         hit['person_opening'] = entry
+
+
+def named_patient(hit, plan):
+    """Locate a named demotion recipient for ordering, never infer the cause."""
+    entry = hit.get('person_opening')
+    if not entry or plan.get('constraints') or plan.get('unsupported'):
+        return None
+    if {g['kind'] for g in plan['relation_groups']} - {'cause'} != {'demotion'}:
+        return None
+    chunk = hit['chunk']
+    if not in_scope(chunk, entry):
+        return None
+    source = chunk['text_orig']
+    text = zh.to_simplified(event_attachment.narrative(source))
+    if len(text) != len(source):
+        return None
+    name = zh.to_simplified(entry['name'])
+    names = [name]
+    if len(name) == 3 and not name.startswith(('司马', '诸葛', '欧阳', '上官', '皇甫', '长孙', '宇文', '独孤')):
+        names.append(name[1:])
+    # Require an affirmative clause and a direct object. Do not accept a
+    # request, a negation, a quoted claim or a relative of the subject.
+    pattern = (r'(?:^|[，。；！？\n])\s*(?P<event>(?:乃|遂|而|诏|又|因)?'
+               r'(?:贬|谪|左迁)(?P<patient>' + '|'.join(map(re.escape, names)) +
+               r')(?!之|其|父|母|子|弟|兄|孙|侄)[^。；！？\n，]{0,30})(?=[，。；！？\n]|$)')
+    for match in re.finditer(pattern, text):
+        start, end = match.span('event')
+        if source[start:end].strip() and not any(c in source[start:end] for c in '「」『』“”'):
+            return dict(start=start, end=end, text=source[start:end], selected=True,
+                        patient_span=list(match.span('patient')))
+    return None

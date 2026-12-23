@@ -767,6 +767,9 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
         # Center the pairwise comparison on the event sentence. Large unrelated
         # annal entries next to a six-character event used to dominate scoring.
         f=h['evidence_focus']=h.get('reward_focus') or h.get('campaign_focus') or focus(c,p)
+        if patient := person_recall.named_patient(h, p):
+            h['named_patient'] = patient
+            f = h['evidence_focus'] = patient
         attachment = next(iter(h['evidence_audit']['attached_evidence']), None)
         if attachment and attachment.get('kind') == 'advocacy':
             event=attachment['event']
@@ -824,6 +827,7 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
             'campaign_outcome' not in h['channels'],
             {'supported': 0, 'different_roles': 1}.get(h.get('advice_evidence', {}).get('status'), 2),
             h['evidence_audit']['status'] != 'clues_present',
+            'named_patient' not in h,
         )
 
     hits.sort(key=lambda h:(*priority(h),-h['context_relevance_score'],h['retrieval_rank']))

@@ -39,3 +39,20 @@ class OpeningTests(unittest.TestCase):
         self.assertEqual(len(hits), 1)
         self.assertEqual(hits[0]['evidence_audit'], {'status':'unconfirmed'})
         self.assertEqual(hits[0]['person_opening'], entry)
+
+    def test_demotion_patient_is_only_a_ranking_clue(self):
+        from search.person_recall import named_patient
+        entry, = self.rows('甲乙字子明。')
+        entry['name'] = '甲乙丙'
+        plan = dict(relation_groups=[dict(kind='cause'), dict(kind='demotion')])
+        def locate(text, **changes):
+            chunk = dict(entry, heading='甲乙丙', layer='body', text_orig=text)
+            return named_patient(dict(person_opening=entry, chunk=chunk), {**plan, **changes})
+        text = '詔下，乃貶乙丙某州刺史。'
+        result = locate(text)
+        self.assertEqual(result['text'], '乃貶乙丙某州刺史')
+        self.assertEqual(text[slice(*result['patient_span'])], '乙丙')
+        self.assertIsNone(locate(text, constraints=[dict(text='他州')]))
+        for t in ['乙丙貶丁戊。', '乃貶乙丙之子。', '未貶乙丙。', '請貶乙丙。',
+                  '詔曰：「貶乙丙。」', '貶某州刺史。', '乙丙卒。']:
+            self.assertIsNone(locate(t), t)
