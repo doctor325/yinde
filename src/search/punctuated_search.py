@@ -395,6 +395,9 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
             result['relation_experiment']['candidate_counts'] = experiment['candidate_counts']
     from search.biography_lookup import lookup
     result['biographies'] = lookup(query,book) if mode == 'keyword' else []
+    if mode == 'keyword' and page == 1:
+        from search.person_index import lookup_people
+        result['people'] = lookup_people(query, book)
     result['elapsed_ms'] = round((time.perf_counter()-started)*1000,2)
     import uuid
     from logging.handlers import RotatingFileHandler
@@ -403,7 +406,7 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
         logger.addHandler(RotatingFileHandler(punctuated.index_path().parent/'search-queries.jsonl',maxBytes=5000000,backupCount=2,encoding='utf8'))
         logger.setLevel(logging.INFO);logger.propagate=False
     result['trace_id']=uuid.uuid4().hex
-    logger.info(json.dumps({**{k:v for k,v in result.items() if k!='hits'},'selected':[
+    logger.info(json.dumps({**{k:v for k,v in result.items() if k not in ('hits', 'people')},'selected':[
         dict(chunk_id=h['chunk']['chunk_id'],page_id=h['chunk']['page_id'],revision_id=h['chunk']['revision_id'],
              **({'evidence_audit':h['evidence_audit'],'context_relevance_score':h['context_relevance_score']} if 'evidence_audit' in h else {}),
              **({'relation_clues':h['relation_clues']} if 'relation_clues' in h else {})) for h in hits]},ensure_ascii=False))

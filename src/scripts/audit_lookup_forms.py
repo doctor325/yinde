@@ -41,12 +41,27 @@ def reverse_report(raw, pages):
         if missing:
             gaps[simple] = dict(forms=forms, missing=missing, traditional=traditional,
                                 uncovered=[c for c in missing if c not in variants.term_variants(simple)])
+    counts = Counter()
+    for simple, entry in gaps.items():
+        forms = entry['uncovered']
+        if not forms:
+            continue
+        if len(entry['forms']) > 1 or entry['traditional'] != simple:
+            category = 'competing_forms'
+        elif raw.get(simple) or pages.get(simple):
+            category = 'both_spellings'
+        else:
+            category = 'source_form_only'
+        entry.update(category=category, raw_occurrences=sum(raw.get(c, 0) for c in forms),
+                     punctuated_occurrences=sum(pages.get(c, 0) for c in forms))
+        counts[category] += 1
+    print('uncovered by category', dict(counts))
     # Bidirectionally unmapped pairs cannot be inferred by inverting a table.
     manual = [c + g[0] for g in variants.GLYPH_GROUPS for c in g[1:]
               if c in raw or c in pages if zh.to_simplified(c) != g[0]]
     print('reverse gaps', len(gaps), 'multiple forms', sum(len(x['forms']) > 1 for x in gaps.values()),
           'still incomplete', sum(bool(x['uncovered']) for x in gaps.values()))
-    return dict(reverse_gaps=gaps, reviewed_residuals=manual)
+    return dict(categories=counts, reverse_gaps=gaps, reviewed_residuals=manual)
 
 
 def main():

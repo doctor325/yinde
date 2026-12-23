@@ -38,7 +38,7 @@ function phraseOnlyInQuotes(phrase, source) {
 
 function phraseExpansion(query, explicitStrategy, page, result) {
   if (explicitStrategy || page!==1 || result.mode!=='keyword' || !result.book_available
-      || result.biographies?.length) return '';
+      || result.biographies?.length || result.people?.length) return '';
   if (result.total===0 && /^\p{Script=Han}{4,5}$/u.test(query)
       && /^\p{Script=Han}{2,3}[灭伐攻袭围破平败讨征]\p{Script=Han}{1,2}$/u.test(searchSimplified(query))) {
     return 'empty';
@@ -247,6 +247,16 @@ function punctuatedSearchResults(result) {
   });
   let html=pipeline?'':`<p class="quiet">${result.mode==='keyword'?`共 ${num(result.total)} 个匹配片段 · 第 ${num(result.page)} 页`:`语义候选 ${num(result.candidate_counts.semantic)} 个 · 关键词／规则候选 ${num(result.candidate_counts.keyword)} 个 · 展示前 ${result.hits.length} 个`}
     · ${num(result.elapsed_ms)} ms</p>`;
+  const people=result.people||[];
+  if(people.length){
+    html+='<h2>列传姓名与表字</h2><p class="quiet">按传题与开篇原句列出，重名及不同版本分别保留。</p>';
+    for(const [i,person] of people.entries()){
+      if(i===2)html+=`<details><summary>另有 ${people.length-2} 条传记出处</summary>`;
+      const link=punctuatedHitLink(person,returnTo);
+      html+=`<article class="card"><h3><a href="${esc(link)}">${esc(person.title)} · ${esc(person.name)}（字${esc(person.courtesy)}）</a></h3><p>${readingTextHtml(person.quote,{pb:false})}</p></article>`;
+    }
+    if(people.length>2)html+='</details>';
+  }
   const biographies=result.biographies||[];
   if(biographies.length){
     html+='<h2>人物本纪</h2><p class="quiet">依据本纪开篇的庙号与名讳定位。打开可阅读本卷的连续记载。</p>';
@@ -295,7 +305,7 @@ function punctuatedSearchResults(result) {
       <p><a href="${compare}">在原底本查找此句</a>。按片段文字检索，未确认逐句对应。</p></details>
       ${hit.evidence_audit?`<details class="evidence-audit"><summary>检索线索</summary><p>${missing.length?`${esc(missing.join('；'))}。规则未识别不代表原文没有记载。`:'检索规则找到了所问要素和句式线索。'}${hit.context_truncated?' 相关性比较使用的文字有截断。':''}</p>${focus}</details>`:''}</article>`;
   }
-  if(!result.hits.length && !biographies.length)html+=`<p>标点版本内未找到匹配片段；这不代表史书没有记载。</p><a href="${old}">改查原底本</a>`;
+  if(!result.hits.length && !biographies.length && !people.length)html+=`<p>标点版本内未找到匹配片段；这不代表史书没有记载。</p><a href="${old}">改查原底本</a>`;
   if(result.mode==='keyword')html+=`<div class="controls">${result.page>1?`<button class="btn" data-search-page="${result.page-1}">上一页</button>`:''}${result.page*result.page_size<result.total?`<button class="btn" data-search-page="${result.page+1}">下一页</button>`:''}</div>`;
   if(result.query_plan)html+=`<details><summary>本次规则线索</summary><p>${esc((result.query_plan.literal_hypotheses||(result.query_plan.clues||[]).map(c=>c.text)).join('、'))}</p><p>规则和相似性仅用于找候选，人物归属与事件关系尚未核实。</p></details>`;
   if(result.trace_id)html+=`<details><summary>本机查询记录</summary><p>${esc(result.trace_id)}</p></details>`;
