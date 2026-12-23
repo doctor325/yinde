@@ -18,7 +18,10 @@ OVERLAP = 40
 # Windows script conversion leaves some attested historical character forms intact.
 # Apply only to lookup expressions, never to quotations or source identities.
 LOOKUP_EQUIVALENTS = (('於', '于'),) + tuple(
-    (group[-1], group[0]) for group in GLYPH_GROUPS
+    # Only residual spellings need SQL replacement. Already simplified forms
+    # can still use the trigram index without falling back to a table scan.
+    (form, group[0]) for group in GLYPH_GROUPS for form in group[1:]
+    if zh.to_simplified(form) != group[0]
 )
 
 

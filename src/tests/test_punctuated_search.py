@@ -82,6 +82,16 @@ class Search(unittest.TestCase):
             self.assertNotEqual(S.tokens(a), S.tokens(b))
             self.assertNotIn(b, term_variants(a))
 
+    def test_reverse_and_missing_script_mappings(self):
+        from search.variants import term_variants
+        for query, source in [('高颎', '髙熲'), ('狄仁杰', '狄仁傑'), ('荀勖', '荀勗')]:
+            self.assertIn(source, term_variants(query))
+            self.assertIn(query, term_variants(source))
+            self.assertEqual(S.tokens(query), S.tokens(source))
+        self.assertNotIn('高穎', term_variants('高颎'))
+        self.assertNotIn('伋', term_variants('汲'))
+        self.assertEqual(S.lookup_expression('c.search_text', '狄仁杰'), 'c.search_text')
+
     def test_historical_surname_glyph_equivalence_keeps_original_text(self):
         # Model an existing index with both historical spellings and a
         # similarly written but different surname. No index rebuild required.

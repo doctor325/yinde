@@ -32,7 +32,7 @@ from search import zh
 
 # Reviewed lookup spellings, canonical first. Keep frontend/engine/variants.js in sync.
 # These forms support retrieval only, never identity or source rewriting.
-GLYPH_GROUPS = "卫衛衞 高髙 吴吳呉 群羣 峰峯 真眞 黑黒 富冨 远遠逺 会會㑹 镇鎮鎭 录錄録 教敎 乡鄉鄕 产產産 乘乗 既旣 每毎 床牀 釜釡 为為爲".split()
+GLYPH_GROUPS = "卫衛衞 高髙 吴吳呉 群羣 峰峯 真眞 黑黒 富冨 远遠逺 会會㑹 镇鎮鎭 录錄録 教敎 乡鄉鄕 产產産 乘乗 既旣 每毎 床牀 釜釡 为為爲 颎熲 杰傑 勖勗 恒恆 秘祕 圣聖 唇脣 堤隄 址阯 侄姪".split()
 _GLYPHS = {ch: group for group in GLYPH_GROUPS for ch in group}
 
 
