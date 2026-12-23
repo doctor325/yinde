@@ -120,3 +120,57 @@ def mark_name_overlap(hits, plan, extra):
     for hit, key in pending:
         if key in verified and (key[1] in hit['chunk']['text_orig'] or in_scope(hit['chunk'], verified[key])):
             hit['name_overlap'] = verified[key]
+
+
+_KIN = re.compile(r'(?:^|[。；！？\n])\s*(?P<label>(?:长子|次子|少子|幼子|其子|长孙|其弟|其兄)'
+                  r'(?P<relative>[\u3400-\u9fff]{1,2}))(?=[，,])')
+
+
+def family_context(hit, plan):
+    """Only demote an unresolved lead when every event follows a kinship shift."""
+    entry = hit.get('person_opening')
+    if (not entry or hit.get('named_patient') or plan.get('constraints') or plan.get('unsupported')
+            or hit['evidence_audit']['status'] != 'insufficient' or not in_scope(hit['chunk'], entry)):
+        return None
+    groups = [g for g in plan['relation_groups'] if g['kind'] != 'cause']
+    if len(groups) != 1 or groups[0]['kind'] not in ('death', 'demotion'):
+        return None
+    source = hit['chunk']['text_orig']
+    text = zh.to_simplified(source)
+    narration = event_attachment.narrative(text)
+    if len(narration) != len(source):
+        return None
+    names = {zh.to_simplified(entry[k]) for k in ('name', 'courtesy')}
+    names.add(zh.to_simplified(entry['name'])[1:])
+    terms = '|'.join(map(re.escape, groups[0]['terms']))
+    shifts = list(_KIN.finditer(narration))
+    if not shifts or not terms:
+        return None
+    result = []
+    for event in re.finditer(terms, text):
+        at = event.start()
+        if narration[at:event.end()] != event.group():
+            return None
+        intro = next((m for m in reversed(shifts) if m.end() < at), None)
+        if not intro or at - intro.end() > 140 or '\n' in text[intro.end():at]:
+            return None
+        relative = intro['relative']
+        if relative in names or relative in ('先死', '尚幼', '早夭', '早卒', '无后'):
+            return None
+        # A repeated relative can re-anchor the passage after a parent
+        # recommends them. A later return to the subject cancels that anchor.
+        anchor = narration.rfind(relative, intro.end(), at)
+        if anchor >= 0 and narration[anchor-1] not in '。；，,！？诏命荐召授拜以使遣擢':
+            return None
+        if anchor < 0:
+            if not re.fullmatch(r'[，,](?:早|寻|遂|病|坐罪|以罪)?', narration[intro.end():at]):
+                return None
+            anchor = intro.start('relative')
+        if any(name in narration[anchor:event.end()+len(name)] for name in names):
+            return None
+        if re.search(r'初，|其父|其母|其子|之子|其弟|其兄', narration[anchor:at]):
+            return None
+        result.append(dict(kin_span=list(intro.span('label')), event_span=list(event.span()),
+                           anchor_span=[anchor, anchor+len(relative)],
+                           kin=source[slice(*intro.span('label'))], event=source[at:event.end()]))
+    return result or None

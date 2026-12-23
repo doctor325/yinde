@@ -71,3 +71,21 @@ class OpeningTests(unittest.TestCase):
             mark_name_overlap(rows, plan, extra)
         self.assertEqual([i for i,h in enumerate(rows) if 'name_overlap' in h], [0])
         self.assertEqual(rows[0]['evidence_audit']['status'], 'insufficient')
+
+    def test_family_shift_keeps_subject_return_and_mixed_passages(self):
+        from search.person_recall import family_context
+        entry, = self.rows('甲乙字子明。')
+        plan = dict(relation_groups=[dict(kind='death', terms=['卒'])])
+        def inspect(text, status='insufficient'):
+            chunk = dict(entry, heading='甲乙', layer='body', text_orig=text)
+            return family_context(dict(chunk=chunk, person_opening=entry,
+                                       evidence_audit=dict(status=status)), plan)
+        for text in ['長子丙，早卒。', '次子丙丁，拜太守。丙丁卒。']:
+            clue, = inspect(text)
+            self.assertEqual(text[slice(*clue['kin_span'])], clue['kin'])
+            self.assertEqual(text[slice(*clue['event_span'])], '卒')
+        for text in ['甲乙卒。長子丙，早卒。', '長子丙，拜太守。乙卒。',
+                     '長子丙，拜太守。丙歸，甲乙卒。', '長子丙，拜太守。丙歸。\n卒。',
+                     '曰：「長子丙，早卒。」', '長子丙，拜太守。丙歸。其父卒。']:
+            self.assertIsNone(inspect(text), text)
+        self.assertIsNone(inspect('長子丙，早卒。', 'clues_present'))

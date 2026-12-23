@@ -292,6 +292,7 @@ function punctuatedSearchResults(result) {
     html+=`<article class="card punctuated-search-hit"><h3>《${esc(c.book_title)}》 ${esc(c.title)}</h3>
       <p class="quiet">标点版 · 维基文库录入本 · ${c.layer==='annotation'?'来源注释':'正文'}${c.status==='partial_render'?' · 来源排版异常':c.status==='insufficient_punctuation'?' · 短篇或低标点':''}</p>
       ${hit.channels?.includes('biography')?'<p class="quiet">按本纪记载的姓名与庙号找到</p>':''}
+      ${hit.family_context?.length?`<p class="quiet">「${esc(hit.family_context[0].event)}」前有「${esc(hit.family_context[0].kin)}」的记载，可能涉及亲属。</p>`:''}
       ${hit.name_overlap?`<p class="quiet">传题或正文另见<a href="${esc(punctuatedHitLink(hit.name_overlap,returnTo))}">${esc(hit.name_overlap.name)}</a>，未匹配所问动作。</p>`:''}
       ${hit.person_opening?`<p class="quiet"><a href="${esc(punctuatedHitLink(hit.person_opening,returnTo))}">传记开篇 · ${esc(hit.person_opening.name)}，字${esc(hit.person_opening.courtesy)}</a> · 仅核对称谓，事件归属请查正文</p>`:''}
       <div class="blk-text">${readingTextHtml(c.text_orig,{pb:false})}</div>
