@@ -56,3 +56,18 @@ class OpeningTests(unittest.TestCase):
         for t in ['乙丙貶丁戊。', '乃貶乙丙之子。', '未貶乙丙。', '請貶乙丙。',
                   '詔曰：「貶乙丙。」', '貶某州刺史。', '乙丙卒。']:
             self.assertIsNone(locate(t), t)
+
+    def test_name_overlap_requires_a_source_and_missing_action(self):
+        from unittest.mock import patch
+        from search.person_recall import mark_name_overlap
+        def hit(text, status='insufficient'):
+            return dict(chunk=dict(layer='body', text_orig=text, book_id='a'),
+                        evidence_audit=dict(status=status))
+        plan = dict(subject=[dict(text='子明')], relation_groups=[dict(kind='death', terms=['卒'])])
+        extra = [({},dict(name='甲乙', courtesy='子明'))]
+        rows = [hit('丁子明出行。'), hit('丁子明卒。'), hit('甲乙與丁子明出行。'),
+                hit('丙子明出行。'), hit('丁子明出行。','clues_present')]
+        with patch('search.person_index.verify_names',return_value={('a','丁子明'):dict(name='丁子明')}):
+            mark_name_overlap(rows, plan, extra)
+        self.assertEqual([i for i,h in enumerate(rows) if 'name_overlap' in h], [0])
+        self.assertEqual(rows[0]['evidence_audit']['status'], 'insufficient')

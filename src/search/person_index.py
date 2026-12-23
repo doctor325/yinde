@@ -14,7 +14,10 @@ PAGES = """SELECT page_id,title,book_id,revision_id,source_sha256,blocks_json
            FROM chapters WHERE status IN ('readable','partial_render','insufficient_punctuation')"""
 
 
-def openings(row):
+NATIVE = re.compile(r'[，,]\s*[\u3400-\u9fff]{2,10}人也?。')
+
+
+def openings(row, *, include_native=False):
     if not row['source_sha256'] or not row['revision_id']:
         return
     blocks = json.loads(row['blocks_json'])
@@ -30,13 +33,15 @@ def openings(row):
         if not text.startswith(name, start):
             continue
         match = OPENING.match(text, start+len(name))
+        if not match and include_native:
+            match = NATIVE.match(text, start+len(name))
         if not match:
             continue
         stop = text.find('。', match.end()-1, start+100)
         end = stop+1 if stop >= 0 else match.end()-1
         scope_end = next((j for j in range(i+2, len(blocks))
                           if blocks[j].get('kind') == 'heading'), len(blocks))
-        yield dict(scope_end=scope_end, name=name, courtesy=match[1], quote=text[start:end],
+        yield dict(scope_end=scope_end, name=name, courtesy=match[1] if match.re is OPENING else '', quote=text[start:end],
                    parts=[dict(block_index=i+1, start=start, end=end)],
                    **{k: row[k] for k in ('page_id','title','book_id','revision_id','source_sha256')})
 
@@ -53,7 +58,7 @@ def signature():
 @lru_cache(maxsize=1)
 def _read(path, size, modified, library):
     data = json.loads(path.read_text(encoding='utf8'))
-    return data['keys'] if data['library'] == list(library) else {}
+    return data if data['library'] == list(library) else {}
 
 
 def lookup_people(query, book=None):
@@ -63,7 +68,7 @@ def lookup_people(query, book=None):
         return []
     try:
         stat = path.stat()
-        keys = _read(path, stat.st_size, stat.st_mtime_ns, tuple(signature()))
+        keys = _read(path, stat.st_size, stat.st_mtime_ns, tuple(signature())).get("keys", {})
         forms = set(term_variants(key))
         pages = sorted({pid for form in forms for pid in keys.get(form, ())})
         if not pages:
@@ -82,3 +87,27 @@ def lookup_people(query, book=None):
     except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
         logging.getLogger(__name__).warning('列传索引不可用，保留原检索结果', exc_info=True)
         return []
+
+def verify_names(mentions):
+    """Verify (book, full name) pairs using the current library."""
+    path = index_file()
+    if not path.is_file() or not mentions:
+        return {}
+    try:
+        stat = path.stat()
+        index = _read(path, stat.st_size, stat.st_mtime_ns, tuple(signature())).get('full_names', {})
+        pages = {pid for book, name in mentions for pid in index.get(name, ())}
+        verified = {}
+        if pages:
+            with punctuated.connect() as db:
+                for pid in sorted(pages):
+                    row = db.execute(PAGES+' AND page_id=?', (pid,)).fetchone()
+                    if row:
+                        for entry in openings(row, include_native=True):
+                            key = (entry['book_id'], entry['name'])
+                            if key in mentions:
+                                verified.setdefault(key, entry)
+        return verified
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
+        logging.getLogger(__name__).warning('完整姓名核对不可用', exc_info=True)
+        return {}

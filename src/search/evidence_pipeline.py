@@ -819,6 +819,8 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
     if activity.get('kind') == 'reward':
         review_receipts(conn, activity, [h for h in hits if 'reward_recall' in h['channels']], place_forms=activity_places)
 
+    person_recall.mark_name_overlap(hits, p, extra)
+
     def priority(h):
         return (
             'reading_support' not in h,
@@ -828,6 +830,7 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
             {'supported': 0, 'different_roles': 1}.get(h.get('advice_evidence', {}).get('status'), 2),
             h['evidence_audit']['status'] != 'clues_present',
             'named_patient' not in h,
+            'name_overlap' in h,
         )
 
     hits.sort(key=lambda h:(*priority(h),-h['context_relevance_score'],h['retrieval_rank']))

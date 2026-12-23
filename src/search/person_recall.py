@@ -86,3 +86,37 @@ def named_patient(hit, plan):
             return dict(start=start, end=end, text=source[start:end], selected=True,
                         patient_span=list(match.span('patient')))
     return None
+
+
+def mark_name_overlap(hits, plan, extra):
+    """Downrank a competing full name only when the requested action is absent."""
+    if not extra or len(plan.get('subject', ())) != 1:
+        return
+    short = plan['subject'][0]['text']
+    entry = extra[0][1]
+    if zh.to_simplified(entry['courtesy']) != short or len(short) != 2:
+        return
+    terms = {t for g in plan['relation_groups'] if g['kind'] != 'cause' for t in g['terms']}
+    if not terms:
+        return
+    wanted = zh.to_simplified(entry['name'])
+    pending = []
+    for hit in hits:
+        c = hit['chunk']
+        if ('person_opening' in hit or c.get('layer') != 'body'
+                or hit['evidence_audit']['status'] != 'insufficient'):
+            continue
+        raw = c['text_orig']
+        text = zh.to_simplified(raw)
+        if (len(text) != len(raw) or wanted in text or wanted == zh.to_simplified(c.get('heading',''))
+                or any(term in text for term in terms)):
+            continue
+        heading = c.get('heading', '').strip()
+        if len(heading) == 3 and zh.to_simplified(heading[1:]) == short:
+            pending.append((hit, (c['book_id'], heading)))
+        for m in re.finditer(r'[\u3400-\u9fff]' + re.escape(short), text):
+            pending.append((hit, (c['book_id'], raw[m.start():m.end()])))
+    verified = person_index.verify_names({key for _, key in pending})
+    for hit, key in pending:
+        if key in verified and (key[1] in hit['chunk']['text_orig'] or in_scope(hit['chunk'], verified[key])):
+            hit['name_overlap'] = verified[key]
