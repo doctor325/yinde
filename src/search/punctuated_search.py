@@ -147,6 +147,10 @@ def connect(path=None):
         conn.close()
 
 
+def _fts_eligible(term):
+    return len(term) >= 3 and not any(new in term for _, new in LOOKUP_EQUIVALENTS)
+
+
 def lexical(conn, query, book=None, page=1, page_size=20, *, exists_only=False, identity=()):
     terms = tokens(query)
     if not 1 <= page <= 10000 or not 1 <= page_size <= 100:
@@ -156,7 +160,7 @@ def lexical(conn, query, book=None, page=1, page_size=20, *, exists_only=False, 
     # The FTS sidecar preserves simplified source text. An equivalence-expanded
     # term must not be prefiltered by just one form (which would lose the other).
     literal_terms = terms[1:] if identity else terms
-    longer = [t for t in literal_terms if len(t) >= 3 and not any(new in t for _,new in LOOKUP_EQUIVALENTS)]
+    longer = [t for t in literal_terms if _fts_eligible(t)]
     table = 'chunks c'
     if not longer and conn.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='chunks_lookup'").fetchone():
         # A covering index avoids scanning large citation JSON for short words.
@@ -214,6 +218,67 @@ def lexical(conn, query, book=None, page=1, page_size=20, *, exists_only=False, 
                         args+source_pages+[page_size,(page-1)*page_size]).fetchall()
     channel = 'biography' if identity else 'keyword'
     return dict(hits=[dict(chunk=json.loads(r[0]),channels=[channel]) for r in rows],total=total,book_available=True)
+
+
+def _shared_scan(conn, anchor, tails, book):
+    """First page and exact totals for LIKE-only probes with a common term."""
+    if book and not conn.execute('SELECT 1 FROM books WHERE book_id=?', (book,)).fetchone():
+        return [dict(hits=[], total=0, book_available=False) for _ in tails]
+    table = 'chunks c'
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='chunks_lookup'").fetchone():
+        table += ' INDEXED BY chunks_lookup'
+    args = []
+
+    def predicate(term):
+        args.append('%' + term + '%')
+        return lookup_expression('c.search_text', term) + ' LIKE ?'
+
+    # Evaluate the remaining AND conditions only for matching rows. Keep
+    # payloads out of the scan, including for probes with many thousands of hits.
+    flags = [' AND '.join(map(predicate, tail)) or '1' for tail in tails]
+    sql = f"SELECT c.chunk_id, {', '.join(flags)} FROM {table} WHERE " + predicate(anchor)
+    if book:
+        sql += ' AND c.book_id=?'
+        args.append(book)
+    totals = [0] * len(tails)
+    pages = [[] for _ in tails]
+    for row in conn.execute(sql + ' ORDER BY c.chunk_id', args):
+        for i, match in enumerate(row[1:]):
+            if match:
+                totals[i] += 1
+                if totals[i] <= 20:
+                    pages[i].append(row[0])
+    ids = sorted({cid for page in pages for cid in page})
+    payloads = {}
+    if ids:
+        placeholders = ','.join('?' for _ in ids)
+        payloads = dict(conn.execute(
+            f'SELECT chunk_id,payload FROM chunks WHERE chunk_id IN ({placeholders})', ids))
+    return [dict(hits=[dict(chunk=json.loads(payloads[cid]), channels=['keyword']) for cid in page],
+                 total=total, book_available=True) for page, total in zip(pages, totals)]
+
+
+def _expanded_probes(conn, queries, book=None):
+    """Preserve plan order for fusion. FTS probes retain their own BM25 ranking."""
+    groups = {}
+    for i, query in enumerate(queries):
+        terms = tokens(query)
+        key = i if any(map(_fts_eligible, terms)) else terms[0]
+        groups.setdefault(key, []).append((i, terms[1:]))
+    results = [None] * len(queries)
+    for key, group in groups.items():
+        start = time.perf_counter()
+        if len(group) == 1:
+            found = [lexical(conn, queries[group[0][0]], book, page_size=20)]
+        else:
+            found = _shared_scan(conn, key, [tail for _, tail in group], book)
+        elapsed = (time.perf_counter() - start) * 1000
+        for (i, _), result in zip(group, found):
+            probe = dict(query=queries[i], total=result['total'], elapsed_ms=round(elapsed / len(group), 2))
+            if len(group) > 1:
+                probe.update(shared_term=key, amortized_over=len(group))
+            results[i] = (result, probe)
+    return results
 
 
 def fused(dense, batches, limit=20):
@@ -349,11 +414,9 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
             plan = plan_query(cur,query,book,literal_exists=exists)
             timings['planning_ms'] = round((time.perf_counter()-phase)*1000,2)
             phase = time.perf_counter()
-            for q in plan['search_queries']:
-                probe_started = time.perf_counter()
-                found = lexical(conn,q,book,page_size=20)
-                batches.append(found['hits']);probes.append(dict(query=q,total=found['total'],
-                    elapsed_ms=round((time.perf_counter()-probe_started)*1000,2)))
+            for found, probe in _expanded_probes(conn, plan['search_queries'], book):
+                batches.append(found['hits'])
+                probes.append(probe)
             timings['expanded_lexical_ms'] = round((time.perf_counter()-phase)*1000,2)
         if mode != 'keyword' and raw['book_available']:
             from search.semantic_bridge import worker

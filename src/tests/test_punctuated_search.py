@@ -134,6 +134,21 @@ class Search(unittest.TestCase):
                 self.assertEqual(bool(full['total']),bool(probe['total']))
                 self.assertEqual(full['book_available'],probe['book_available'])
 
+    def test_shared_expansions_keep_order_scope_and_totals(self):
+        for i in range(100, 125):
+            self.db.execute('INSERT INTO chunks VALUES(?,?,?,?,?)',
+                            (i, 'b', 2, '甲乙丁戊', json.dumps(dict(chunk_id=i))))
+        self.db.execute("INSERT INTO chunk_fts(chunk_fts) VALUES('rebuild')")
+        self.db.execute('CREATE INDEX chunks_lookup ON chunks(book_id,search_text)')
+        queries = ['甲乙 丁', '甲乙 甲乙丙', '甲乙 丙遷於', '甲乙', '天地', '甲乙 丁 戊', '甲乙 丁 丙']
+        for book in (None, 'a', 'b', 'missing'):
+            expected = [S.lexical(self.db, q, book) for q in queries]
+            actual = S._expanded_probes(self.db, queries, book)
+            self.assertEqual(expected, [result for result, _ in actual])
+            self.assertEqual(queries, [probe['query'] for _, probe in actual])
+            self.assertEqual(5, actual[0][1]['amortized_over'])
+            self.assertNotIn('shared_term', actual[1][1])
+
     def test_covering_index_preserves_count_order_and_pagination(self):
         cases=[(q,book,page,probe) for q in ('甲乙丙','天地','遷','迁于东都','不存在')
                for book in (None,'a','b') for page in (1,2) for probe in (False,True)]
