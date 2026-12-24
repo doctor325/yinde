@@ -823,6 +823,8 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
     if activity.get('kind') == 'reward':
         review_receipts(conn, activity, [h for h in hits if 'reward_recall' in h['channels']], place_forms=activity_places)
 
+    from search import biography_detail
+    biography_detail.review(hits, p)
     person_recall.mark_name_overlap(hits, p, extra)
     for hit in hits:
         if family := person_recall.family_context(hit, p):
@@ -855,6 +857,7 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
     return dict(hits=hits[:20],query_plan=p,pipeline=dict(version=VERSION,
         candidate_counts=dict(semantic=len(dense),lexical=len(literal),subject=len(subject),context_scored=len(hits)),
         biography_sources=identity,biography_context_scan=biography_scan,
+        courtesy_suggestion=biography_detail.suggestion(query, p, extra),
         channel_quota=CHANNEL_LIMIT,grounded_fallback=grounding,
         backfilled_candidates=sum(min(h['channel_ranks'].values()) > CHANNEL_LIMIT for h in hits),
         admission={name:dict(available=len(items),reserved=min(len(items),CHANNEL_LIMIT),

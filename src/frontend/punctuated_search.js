@@ -247,6 +247,11 @@ function punctuatedSearchResults(result) {
   });
   let html=pipeline?'':`<p class="quiet">${result.mode==='keyword'?`共 ${num(result.total)} 个匹配片段 · 第 ${num(result.page)} 页`:`语义候选 ${num(result.candidate_counts.semantic)} 个 · 关键词／规则候选 ${num(result.candidate_counts.keyword)} 个 · 展示前 ${result.hits.length} 个`}
     · ${num(result.elapsed_ms)} ms</p>`;
+  if(pipeline?.courtesy_suggestion){
+    const {opening,query}=pipeline.courtesy_suggestion;
+    const target='#/search?'+qs({q:query,book:result.book,strategy:'evidence'});
+    html+=`<p>「${esc(opening.courtesy)}」可能是表字。<a href="${esc(punctuatedHitLink(opening,returnTo))}">${esc(opening.title)} · ${esc(opening.name)}，字${esc(opening.courtesy)}</a> · <a href="${esc(target)}">改用姓名搜索</a></p>`;
+  }
   const people=result.people||[];
   if(people.length){
     html+='<h2>列传姓名与表字</h2><p class="quiet">按传题与开篇原句列出，重名及不同版本分别保留。</p>';
@@ -297,6 +302,7 @@ function punctuatedSearchResults(result) {
       ${hit.person_opening?`<p class="quiet"><a href="${esc(punctuatedHitLink(hit.person_opening,returnTo))}">传记开篇 · ${esc(hit.person_opening.name)}，字${esc(hit.person_opening.courtesy)}</a> · 仅核对称谓，事件归属请查正文</p>`:''}
       <div class="blk-text">${readingTextHtml(c.text_orig,{pb:false})}</div>
       ${punctuatedPolityEvidence(evidence,returnTo,Boolean(hit.advice_evidence))}
+      ${hit.biography_detail?`<section class="polity-evidence"><strong>${hit.biography_detail.kind==='sequence'?'受杖前后经过 · 原因尚未确认':'本传中的作答线索'}</strong><dl>${punctuatedEvidenceCitations(hit.biography_detail.citations,returnTo)}</dl></section>`:''}
       ${punctuatedCampaignEvidence(hit.evidence_audit?.campaign_evidence,returnTo)}
       ${punctuatedActivityEvidence(hit.evidence_audit?.activity_evidence,returnTo)}
       ${c.status!=='readable'?`<p class="quiet">${esc(c.reason)}</p>`:''}

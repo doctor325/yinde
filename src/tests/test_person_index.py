@@ -105,3 +105,22 @@ class OpeningTests(unittest.TestCase):
         self.assertIsNone(event_detail('答曰：「元年薨。」', plan))
         self.assertEqual(event_detail('出征。三年，年六十薨。', plan)['text'], '三年，年六十薨。')
         self.assertTrue(event_detail('戰中箭而死。', parse('郑和如何死的')))
+
+    def test_source_bound_death_details(self):
+        from search.biography_detail import locate
+        self.assertTrue(locate('乙以永興二年卒。','甲乙','time'))
+        self.assertTrue(locate('乙領軍出戰，中矢而死。','甲乙','manner'))
+        for text in ('乙曰：「乙中矢死。」','乙之子丙中矢死。','乙率眾退走，丙中矢死。',
+                     '乙中矢，未死。','乙欲出戰，為流矢所中，卒。'):
+            self.assertIsNone(locate(text,'甲乙','manner'), text)
+        for text in ('丙以永興二年卒。','乙臥病三年卒。','永興二年卒。','其子以永興二年卒。'):
+            self.assertIsNone(locate(text,'甲乙','time'), text)
+
+    def test_courtesy_option_only_changes_initial_name(self):
+        from search.biography_detail import suggestion
+        entry, = self.rows('甲乙字子明。')
+        plan = dict(subject=[dict(text='子明')])
+        extra = [({},entry)]
+        self.assertEqual(suggestion('子明何時卒於子明山', plan, extra)['query'], '甲乙何時卒於子明山')
+        self.assertIsNone(suggestion('某年子明何時卒', plan, extra))
+        self.assertIsNone(suggestion('子明何時卒', plan, []))
