@@ -89,3 +89,19 @@ class OpeningTests(unittest.TestCase):
                      '曰：「長子丙，早卒。」', '長子丙，拜太守。丙歸。其父卒。']:
             self.assertIsNone(inspect(text), text)
         self.assertIsNone(inspect('長子丙，早卒。', 'clues_present'))
+
+    def test_question_boundaries_and_event_detail(self):
+        from search.evidence_pipeline import parse
+        from search.person_recall import event_detail
+        for question, kind, slot in [('郑和是在哪一年去世的', 'death', 'time'),
+                                     ('郑和是怎么死的', 'death', 'reason'),
+                                     ('郑和为何被廷杖', 'caning', 'reason')]:
+            plan = parse(question)
+            self.assertEqual(plan['subject'][0]['text'], '郑和')
+            self.assertIn(kind, [g['kind'] for g in plan['relation_groups']])
+            self.assertEqual(plan['answer_slots'], [slot])
+        plan = parse('郑和哪年去世')
+        self.assertIsNone(event_detail('三年，領士卒。次歲卒。', plan))
+        self.assertIsNone(event_detail('答曰：「元年薨。」', plan))
+        self.assertEqual(event_detail('出征。三年，年六十薨。', plan)['text'], '三年，年六十薨。')
+        self.assertTrue(event_detail('戰中箭而死。', parse('郑和如何死的')))

@@ -13,6 +13,7 @@ RULES = (
     ('death', ('被杀','遇害','去世','逝世','死亡','死的','死了','卒于'), ('卒','薨','崩','殁','死')),
     ('policy', ('削藩',), ('削','刻削','诸侯')),
     ('imprisonment', ('被关进监狱','关进监狱','入狱','下狱'), ('狱','系','坐','罪')),
+    ('caning', ('被杖打','遭杖打','被杖责','被廷杖','受杖','挨板子','遭廷杖'), ('受杖','被杖','杖责','廷杖','杖之','杖死')),
     ('punishment', ('受刑','被处刑','遭宫刑'), ('受刑','蚕室','宫刑')),
     ('cause', ('为什么','为何','导致','引起','造成'), ('因','以','坐','遂使','故')),
     ('birth', ('出生','诞生'), ('生','诞')),
@@ -40,6 +41,9 @@ def plan(query):
     from search.office_events import query_frame
     frame=query_frame(text)
     if frame:text=frame['person']+'为什么辞官'
+    # Split full question phrases before shorter event markers consume them.
+    text = re.sub(r'是?(?:在)?哪一?年', '|', text)
+    text = re.sub(r'是?(?:怎么|如何|怎样)(?:死(?:的|了)?|去世|死亡|遇害)', '|死亡', text)
     rules=[(name,asks,terms) for name,asks,terms in RULES if any(a in text for a in asks)]
     # Objects (e.g. a parent) are kept as constraints even when they trigger a class.
     separators=list(FILLER)+[a for _,asks,_ in rules for a in asks if a not in ('父亲','母亲','儿子')]

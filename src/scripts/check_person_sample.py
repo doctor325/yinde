@@ -42,7 +42,9 @@ def run(query, cursor):
 def main():
     src = Path(__file__).resolve().parents[1]
     frozen = (src/'docs/independent_person_check.json').read_bytes()
-    out = src/'data'/'person-check-f0d1379'
+    from datetime import datetime
+    out = src/'data'/datetime.now().strftime('person-check-%Y%m%d-%H%M%S')
+    print(out, flush=True)
     out.mkdir(exist_ok=False)
     (out/'sample.sha256').write_text(hashlib.sha256(frozen).hexdigest(), encoding='ascii')
     with closing(sqlite3.connect(config.DB_PATH.as_uri()+'?mode=ro', uri=True)) as db, S.connect() as chunks:

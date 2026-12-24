@@ -166,9 +166,11 @@ def parse(query, *, include_activity=True):
     slots=['object'] if siege else []
     if re.search(r'导致|引起|造成',text):slots.append('outcome')
     if asks_office or asks_title:slots.append('office')
-    for name,pattern in (('time',r'何时|什么时候|哪一年|时间'),('place',r'哪里|何处|什么地方'),
+    for name,pattern in (('time',r'何时|什么时候|哪一?年|时间'),('place',r'哪里|何处|什么地方'),
                          ('reason',r'为什么|为何|原因'),('quantity',r'多少|几次|几年|几卷')):
         if re.search(pattern,text):slots.append(name)
+    if 'reason' not in slots and re.search(r'(?:怎么|如何|怎样)(?:死|去世|遇害)', text):
+        slots.append('reason')
     p.update(answer_slots=slots,subject=p['clues'][:1],constraints=p['clues'][1:],
              general_departure=general_departure_frame(text),
              unsupported=not bool(p['clues'] and p['relation_groups']),pipeline_version=VERSION)
@@ -767,6 +769,8 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
         # Center the pairwise comparison on the event sentence. Large unrelated
         # annal entries next to a six-character event used to dominate scoring.
         f=h['evidence_focus']=h.get('reward_focus') or h.get('campaign_focus') or focus(c,p)
+        if h.get('person_opening') and (detail := person_recall.event_detail(c['text_orig'], p)):
+            f = h['evidence_focus'] = detail
         if patient := person_recall.named_patient(h, p):
             h['named_patient'] = patient
             f = h['evidence_focus'] = patient

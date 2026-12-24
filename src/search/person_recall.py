@@ -5,6 +5,33 @@ import re
 from search import event_attachment, person_index, zh
 
 
+# Prefer locally dated or explained events to loose occurrences such as 士卒.
+# These are selection signals only. A biographical heading cannot prove a role.
+_DEATH = r'(?:卒|薨|崩|殁|死)(?=[，。；！？、\n]|$)'
+_DATED = re.compile(r'(?:元|[一二三四五六七八九十百〇零\d]+)年'
+                    r'(?:[，、]?(?:年[一二三四五六七八九十百]+|[正一二三四五六七八九十冬腊]+月|[春夏秋冬]))*'
+                    r'[，、]?(?:病|遂|乃)?' + _DEATH)
+_MANNER = re.compile(r'(?:中[箭矢]|为[^。，；]{1,8}所[中杀害]|病|伤重|遇害|自缢|饮鸩|战)'
+                     r'[，而乃遂]*' + _DEATH)
+
+
+def event_detail(source, plan):
+    kinds = {g['kind'] for g in plan['relation_groups']} - {'cause'}
+    slots = plan.get('answer_slots', ())
+    if kinds != {'death'} or plan.get('constraints'):
+        return None
+    pattern = _DATED if slots == ['time'] else _MANNER if slots == ['reason'] else None
+    if not pattern:
+        return None
+    text = event_attachment.narrative(zh.to_simplified(source))
+    if len(text) != len(source):
+        return None
+    for sentence in re.finditer(r'[^。！？；\n]+[。！？；]?', source):
+        if pattern.search(text, sentence.start(), sentence.end()):
+            return dict(start=sentence.start(), end=sentence.end(), text=sentence.group(), selected=True)
+    return None
+
+
 def candidates(conn, plan, book=None):
     subjects = plan.get('subject', ())
     groups = [g for g in plan.get('relation_groups', ()) if g['kind'] != 'cause']
@@ -29,9 +56,10 @@ def candidates(conn, plan, book=None):
             if not matched:
                 continue
             constraints = sum(any(f in text for f in clue['forms']) for clue in plan.get('constraints', ()))
-            found[c['chunk_id']] = (constraints, matched, c, entry)
-    ordered = sorted(found.values(), key=lambda x: (-x[0], -x[1], x[2]['chunk_id']))
-    return [(c, entry) for _, _, c, entry in ordered[:6]]
+            detailed = event_detail(c['text_orig'], plan) is not None
+            found[c['chunk_id']] = (constraints, matched, detailed, c, entry)
+    ordered = sorted(found.values(), key=lambda x: (-x[0], -x[1], -x[2], x[3]['chunk_id']))
+    return [(c, entry) for _, _, _, c, entry in ordered[:6]]
 
 
 def in_scope(chunk, entry):
