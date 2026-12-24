@@ -1,4 +1,5 @@
 """Offline pairwise relevance scores. No entity-specific rules or generation."""
+from collections import OrderedDict
 import json
 import time
 from pathlib import Path
@@ -19,7 +20,8 @@ class Reranker:
             if digest(folder / item['file']) != item['sha256']:
                 raise ValueError('Reranker digest mismatch')
         self.tokenizer = Tokenizer.from_file(str(folder / 'tokenizer.json'))
-        self.tokenizer.enable_padding(pad_id=1, pad_token='<pad>')
+        self.tokenizer.no_padding()
+        self._batches = OrderedDict()
         # Preserve the question, limit only candidate text, record truncations below.
         self.tokenizer.no_truncation()
         ort.disable_telemetry_events()
@@ -37,22 +39,42 @@ class Reranker:
         if not isinstance(texts, list) or len(texts) > 120 or any(not isinstance(t, str) or len(t) > 1000 for t in texts):
             raise ValueError('Invalid candidates')
         started = time.perf_counter()
-        pairs = [(to_simplified(query), to_simplified(t)) for t in texts]
+        question = to_simplified(query)
+        pairs = [(question, to_simplified(t)) for t in texts]
         self.tokenizer.no_truncation()
-        # encode_batch pads, so inspect unpadded length via attention mask.
-        lengths = [sum(x.attention_mask) for x in self.tokenizer.encode_batch(pairs)] if pairs else []
-        self.tokenizer.enable_truncation(max_length=512, strategy='only_second')
+        encoded = self.tokenizer.encode_batch(pairs) if pairs else []
+        lengths = [len(x.ids) for x in encoded]
+        truncated = [i for i, n in enumerate(lengths) if n > 512]
+        if truncated:
+            self.tokenizer.enable_truncation(max_length=512, strategy='only_second')
+            for i, item in zip(truncated, self.tokenizer.encode_batch([pairs[i] for i in truncated])):
+                encoded[i] = item
         scores = self.np.empty(len(texts), dtype='float32')
         order = sorted(range(len(texts)), key=lambda i: lengths[i])
+        reused = 0
         for lo in range(0, len(order), 4):
             ids = order[lo:lo+4]
-            batch = self.tokenizer.encode_batch([pairs[i] for i in ids])
+            batch = [encoded[i] for i in ids]
+            width = max(len(x.ids) for x in batch)
+            for item in batch:
+                item.pad(width, pad_id=1, pad_token='<pad>')
             inputs = {name: self.np.asarray([getattr(x, field) for x in batch], dtype='int64')
                       for name, field in (('input_ids', 'ids'), ('attention_mask', 'attention_mask'), ('token_type_ids', 'type_ids'))
                       if name in self.inputs}
-            values = self.model.run(None, inputs)[0].reshape(-1)
-            if len(values) != len(ids) or not self.np.isfinite(values).all():
-                raise ValueError('Invalid reranker output')
+            # Cache only identical ONNX inputs, including padding, shape and row order.
+            # Each worker owns one model instance. No score survives a worker restart.
+            key = tuple((name, a.shape, a.tobytes()) for name, a in inputs.items())
+            if key in self._batches:
+                self._batches.move_to_end(key)
+                values = self._batches[key]
+                reused += len(ids)
+            else:
+                values = self.model.run(None, inputs)[0].reshape(-1)
+                if len(values) != len(ids) or not self.np.isfinite(values).all():
+                    raise ValueError('Invalid reranker output')
+                self._batches[key] = values.copy()
+                if len(self._batches) > 128:
+                    self._batches.popitem(last=False)
             scores[ids] = values
-        return {'scores': scores.tolist(), 'truncated_indices': [i for i, n in enumerate(lengths) if n > 512],
+        return {'scores': scores.tolist(), 'truncated_indices': truncated, 'reused_rows': reused,
                 'ms': round((time.perf_counter()-started)*1000, 2)}
