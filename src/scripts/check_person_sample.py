@@ -13,7 +13,9 @@ from search import evidence_pipeline as E, punctuated_search as S, person_recall
 
 
 def run(query, cursor):
+    from search.semantic_bridge import worker
     profile = {}
+    reused = []
 
     def timer(module, attr):
         original = getattr(module, attr)
@@ -22,19 +24,24 @@ def run(query, cursor):
         def measured(*args, **kwargs):
             start = perf_counter()
             value = original(*args, **kwargs)
-            key = module.__name__ + '.' + attr
+            key = ('worker' if module is worker else module.__name__) + '.' + attr
+            if module is worker and attr == 'rerank':
+                # Round trip includes lazy model setup, IPC and scoring.
+                reused.append(value.get('reused_rows'))
             profile[key] = profile.get(key, 0) + (perf_counter()-start)*1000
             return value
         return patch.object(module, attr, measured)
 
     from contextlib import ExitStack
     with ExitStack() as stack:
-        for module, names in [(E.R, ('candidates','rank')),
+        for module, names in [(worker, ('_start', 'rerank')),
+                              (E.R, ('candidates','rank')),
                               (E, ('context','audit','focus','biography_context_candidates')),
                               (person_recall, ('candidates','mark_name_overlap'))]:
             for name in names:
                 stack.enter_context(timer(module, name))
         result = S.run(query, mode='evidence', cur=cursor)
+    result['rerank_reused_rows'] = reused
     result['profile_ms'] = {k:round(v, 2) for k,v in profile.items()}
     return result
 
