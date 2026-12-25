@@ -33,10 +33,13 @@ def main():
             if request.get("protocol") != 1:
                 raise ValueError("unsupported local inference protocol")
             if request.get('operation', 'query') == 'rerank':
-                if reranker is None:
+                loading = reranker is None
+                if loading:
                     from search.semantic_reranker import Reranker
                     reranker = Reranker(STATE)
                 response = reranker.score(request['query'], request['texts'])
+                if loading:
+                    response['load_ms'] = reranker.load_ms
             elif request.get('operation') == 'punctuated_query':
                 if punctuated_index is None:
                     from search.punctuated_search import DenseIndex

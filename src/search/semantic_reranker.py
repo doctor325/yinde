@@ -7,6 +7,7 @@ from pathlib import Path
 
 class Reranker:
     def __init__(self, state):
+        started = time.perf_counter()
         import numpy as np
         import onnxruntime as ort
         from tokenizers import Tokenizer
@@ -16,9 +17,11 @@ class Reranker:
         receipt = json.loads((folder / 'receipt.json').read_text(encoding='utf-8'))
         if receipt['revision'] != REVISION:
             raise ValueError('Unexpected reranker revision')
+        verify = time.perf_counter()
         for item in receipt['files']:
             if digest(folder / item['file']) != item['sha256']:
                 raise ValueError('Reranker digest mismatch')
+        verified = time.perf_counter()
         self.tokenizer = Tokenizer.from_file(str(folder / 'tokenizer.json'))
         self.tokenizer.no_padding()
         self._batches = OrderedDict()
@@ -28,9 +31,14 @@ class Reranker:
         options = ort.SessionOptions()
         options.intra_op_num_threads = 8
         options.inter_op_num_threads = 1
+        session = time.perf_counter()
         self.model = ort.InferenceSession(str(folder / 'onnx/model.onnx'), sess_options=options,
                                           providers=['CPUExecutionProvider'])
         self.inputs = {x.name for x in self.model.get_inputs()}
+
+        self.load_ms = dict(total=round((time.perf_counter()-started)*1000, 2),
+                            verify=round((verified-verify)*1000, 2),
+                            session=round((time.perf_counter()-session)*1000, 2))
 
     def score(self, query, texts):
         from search.zh import to_simplified
@@ -41,6 +49,7 @@ class Reranker:
         started = time.perf_counter()
         question = to_simplified(query)
         pairs = [(question, to_simplified(t)) for t in texts]
+        tokenize = time.perf_counter()
         self.tokenizer.no_truncation()
         encoded = self.tokenizer.encode_batch(pairs) if pairs else []
         lengths = [len(x.ids) for x in encoded]
@@ -49,6 +58,8 @@ class Reranker:
             self.tokenizer.enable_truncation(max_length=512, strategy='only_second')
             for i, item in zip(truncated, self.tokenizer.encode_batch([pairs[i] for i in truncated])):
                 encoded[i] = item
+        token_ms = (time.perf_counter()-tokenize)*1000
+        inference_ms = 0.0
         scores = self.np.empty(len(texts), dtype='float32')
         order = sorted(range(len(texts)), key=lambda i: lengths[i])
         reused = 0
@@ -69,7 +80,9 @@ class Reranker:
                 values = self._batches[key]
                 reused += len(ids)
             else:
+                start = time.perf_counter()
                 values = self.model.run(None, inputs)[0].reshape(-1)
+                inference_ms += (time.perf_counter()-start)*1000
                 if len(values) != len(ids) or not self.np.isfinite(values).all():
                     raise ValueError('Invalid reranker output')
                 self._batches[key] = values.copy()
@@ -77,4 +90,5 @@ class Reranker:
                     self._batches.popitem(last=False)
             scores[ids] = values
         return {'scores': scores.tolist(), 'truncated_indices': truncated, 'reused_rows': reused,
+                'tokenize_ms': round(token_ms, 2), 'inference_ms': round(inference_ms, 2),
                 'ms': round((time.perf_counter()-started)*1000, 2)}

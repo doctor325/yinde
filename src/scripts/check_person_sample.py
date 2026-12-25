@@ -16,6 +16,7 @@ def run(query, cursor):
     from search.semantic_bridge import worker
     profile = {}
     reused = []
+    rerank_timings = []
 
     def timer(module, attr):
         original = getattr(module, attr)
@@ -28,6 +29,7 @@ def run(query, cursor):
             if module is worker and attr == 'rerank':
                 # Round trip includes lazy model setup, IPC and scoring.
                 reused.append(value.get('reused_rows'))
+                rerank_timings.append({k: value[k] for k in ('load_ms', 'tokenize_ms', 'inference_ms') if k in value})
             profile[key] = profile.get(key, 0) + (perf_counter()-start)*1000
             return value
         return patch.object(module, attr, measured)
@@ -42,6 +44,7 @@ def run(query, cursor):
                 stack.enter_context(timer(module, name))
         result = S.run(query, mode='evidence', cur=cursor)
     result['rerank_reused_rows'] = reused
+    result['rerank_timings'] = rerank_timings
     result['profile_ms'] = {k:round(v, 2) for k,v in profile.items()}
     return result
 

@@ -30,7 +30,10 @@ class Reuse(unittest.TestCase):
         texts = ['a b', 'b', 'a', 'a a a', 'a ' * 300 + 'b ' * 180]
         first = r.score('a', texts)
         self.assertEqual(first['scores'], [7, 5, 4, 8, 1142])
-        self.assertEqual(r.score('a', texts)['reused_rows'], 5)
+        repeat = r.score('a', texts)
+        self.assertEqual(repeat['reused_rows'], 5)
+        self.assertEqual(repeat['inference_ms'], 0)
+        self.assertLessEqual(first['inference_ms'] + first['tokenize_ms'], first['ms'] + 0.01)
         self.assertEqual(r.model.run.call_count, 2)
         texts[1] = 'a'
         changed = r.score('a', texts)
