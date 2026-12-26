@@ -152,7 +152,7 @@ class Worker:
             raise ValueError('重排候选须为不超过100条、每条不超过1000字的文本')
         return self.query(text, _texts=texts)
 
-    def query(self, text, book=None, top_k=50, _texts=None, _punctuated=False):
+    def query(self, text, book=None, top_k=50, _texts=None, _punctuated=False, _preload=False):
         if not isinstance(text, str) or not 1 <= len(text.strip()) <= 300:
             raise ValueError("问题须为1至300字")
         if not self.lock.acquire(blocking=False):
@@ -173,7 +173,7 @@ class Worker:
                 if _texts is not None:
                     request.update(operation='rerank', texts=_texts)
                 elif _punctuated:
-                    request.update(operation='punctuated_query')
+                    request.update(operation='punctuated_query', preload_reranker=_preload)
                 self.proc.stdin.write(json.dumps(request, ensure_ascii=True) + "\n")
                 self.proc.stdin.flush()
                 result = self.responses.get(timeout=120 if _texts is not None else 60)

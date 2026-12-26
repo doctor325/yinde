@@ -29,7 +29,7 @@ def run(query, cursor):
             if module is worker and attr == 'rerank':
                 # Round trip includes lazy model setup, IPC and scoring.
                 reused.append(value.get('reused_rows'))
-                rerank_timings.append({k: value[k] for k in ('load_ms', 'tokenize_ms', 'inference_ms') if k in value})
+                rerank_timings.append({k: value[k] for k in ('load_ms', 'preloaded', 'tokenize_ms', 'inference_ms') if k in value})
             profile[key] = profile.get(key, 0) + (perf_counter()-start)*1000
             return value
         return patch.object(module, attr, measured)

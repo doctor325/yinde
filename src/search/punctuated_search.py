@@ -363,7 +363,7 @@ def _attested_place_batches(conn, query, book, groups):
                          elapsed_ms=round((time.perf_counter()-started)*1000, 2))]
 
 
-def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestations=()):
+def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestations=(), preload_reranker=False):
     tokens(query)
     if mode not in ('keyword','semantic','hybrid','expanded','relation','evidence'):
         raise ValueError('未知标点版检索方式')
@@ -421,7 +421,8 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
         if mode != 'keyword' and raw['book_available']:
             from search.semantic_bridge import worker
             phase = time.perf_counter()
-            dense = worker.query(query,book=book,top_k=60,_punctuated=True)['hits']
+            dense = worker.query(query, book=book, top_k=60, _punctuated=True,
+                                 _preload=preload_reranker and mode == 'evidence')['hits']
             timings['semantic_ms'] = round((time.perf_counter()-phase)*1000,2)
         phase = time.perf_counter()
         hits = raw['hits'] if mode == 'keyword' else fused(dense,batches)
@@ -433,17 +434,26 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
             hits = experiment['hits']
             timings['relation_ms'] = experiment['elapsed_ms']
         evidence = None
+        unavailable = False
         if mode == 'evidence' and raw['book_available']:
             from search import evidence_pipeline
             places = [p['query'] for p in probes if p.get('kind') == 'attested_place_variant']
-            evidence = evidence_pipeline.evaluate(query,conn,dense,batches,book,activity_places=places)
-            hits = evidence['hits']
-            timings['evidence_ms'] = evidence['pipeline']['elapsed_ms']
+            from search.semantic_bridge import SemanticUnavailable, SemanticBusy
+            try:
+                evidence = evidence_pipeline.evaluate(query,conn,dense,batches,book,activity_places=places)
+            except (SemanticUnavailable, SemanticBusy):
+                # Keep the already fused source cards without attaching any audit claims.
+                unavailable = True
+            else:
+                hits = evidence['hits']
+                timings['evidence_ms'] = evidence['pipeline']['elapsed_ms']
         result = dict(query=query,book=book,mode=mode,page=page,page_size=20,hits=hits,
                       total=raw['total'] if mode=='keyword' else len(hits),book_available=raw['book_available'],
                       query_plan=plan,lexical_searches=probes,source_kind='wikisource',
                       candidate_counts=dict(semantic=len(dense),keyword=sum(len(b) for b in batches)),
                       elapsed_ms=round((time.perf_counter()-started)*1000,2),timings=timings,model_generation_calls=0)
+        if unavailable:
+            result['evidence_unavailable'] = True
         if evidence is not None:
             result['query_plan'] = evidence['query_plan']
             result['evidence_pipeline'] = evidence['pipeline']

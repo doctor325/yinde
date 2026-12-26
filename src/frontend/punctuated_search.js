@@ -247,6 +247,7 @@ function punctuatedSearchResults(result) {
   });
   let html=pipeline?'':`<p class="quiet">${result.mode==='keyword'?`共 ${num(result.total)} 个匹配片段 · 第 ${num(result.page)} 页`:`语义候选 ${num(result.candidate_counts.semantic)} 个 · 关键词／规则候选 ${num(result.candidate_counts.keyword)} 个 · 展示前 ${result.hits.length} 个`}
     · ${num(result.elapsed_ms)} ms</p>`;
+  if(result.evidence_unavailable)html+='<p role="status">暂时无法核对证据，以下仅展示检索到的史料。</p>';
   if(pipeline?.courtesy_suggestion){
     const {opening,query}=pipeline.courtesy_suggestion;
     const target='#/search?'+qs({q:query,book:result.book,strategy:'evidence'});

@@ -199,6 +199,23 @@ class Search(unittest.TestCase):
             self.assertEqual(evaluate.call_args.args[3],[[literal],[body]])
             self.assertEqual(calls,[('某将破敌军于北城','a'),('某将破敌军于北城','a'),('敌军 北城','a')])
 
+    def test_preload_only_for_evidence_and_keep_sources_on_rerank_failure(self):
+        from contextlib import nullcontext
+        from search import evidence_pipeline, semantic_bridge
+        with (patch.object(S, 'connect', side_effect=lambda: nullcontext(self.db)),
+              patch.object(semantic_bridge.worker, 'query', return_value=dict(hits=[])) as query,
+              patch.object(evidence_pipeline, 'evaluate', side_effect=semantic_bridge.SemanticUnavailable),
+              patch('logging.getLogger')):
+            baseline = S.run('甲乙', mode='hybrid', preload_reranker=True)
+            self.assertFalse(query.call_args.kwargs['_preload'])
+            failed = S.run('甲乙', mode='evidence', preload_reranker=True)
+            self.assertTrue(query.call_args.kwargs['_preload'])
+            self.assertTrue(failed['evidence_unavailable'])
+            self.assertNotIn('evidence_pipeline', failed)
+            self.assertTrue(failed['hits'])
+            self.assertEqual(failed['hits'], baseline['hits'])
+            self.assertNotIn('evidence_audit', failed['hits'][0])
+
     def test_raw_fallback_not_silently_used(self):
         with patch.object(S,'status',return_value=dict(ready=False,reason='stale')):
             with self.assertRaises(FileNotFoundError):

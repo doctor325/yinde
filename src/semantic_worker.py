@@ -24,8 +24,10 @@ def main():
         print(json.dumps({"ready": False, "error": "本地语义模型或索引加载失败，请查看语义日志"}), flush=True)
         return 1
     reranker = None
+    preloaded = False
     punctuated_index = None
     for line in iter(lambda: sys.stdin.readline(1_000_001), ''):
+        preload = False
         try:
             if len(line) > 1_000_000:
                 raise ValueError("request too large")
@@ -38,13 +40,16 @@ def main():
                     from search.semantic_reranker import Reranker
                     reranker = Reranker(STATE)
                 response = reranker.score(request['query'], request['texts'])
-                if loading:
+                if loading or preloaded:
                     response['load_ms'] = reranker.load_ms
+                    response['preloaded'] = preloaded
+                    preloaded = False
             elif request.get('operation') == 'punctuated_query':
                 if punctuated_index is None:
                     from search.punctuated_search import DenseIndex
                     punctuated_index = DenseIndex(index.encoder)
                 response = punctuated_index.query(request['query'],request.get('book'),request.get('top_k',60))
+                preload = reranker is None and request.get('preload_reranker') is True
             elif request.get('operation', 'query') == 'query':
                 response = index.query(request["query"], request.get("book"), request.get("top_k", 30))
             else:
@@ -53,6 +58,16 @@ def main():
             traceback.print_exc(file=sys.stderr)
             response = {"error": "语义检索失败，请检查索引状态或查看本机语义日志"}
         print(json.dumps(response, ensure_ascii=True), flush=True)
+        # Flush hits first. The parent prepares evidence while this worker loads.
+        # A queued scoring request cannot start a second concurrent load.
+        if preload:
+            try:
+                from search.semantic_reranker import Reranker
+                reranker = Reranker(STATE)
+                preloaded = True
+            except Exception:
+                # Never send an unsolicited reply. Allow one normal on-demand retry.
+                traceback.print_exc(file=sys.stderr)
     return 0
 
 
