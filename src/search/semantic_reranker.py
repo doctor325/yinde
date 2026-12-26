@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 class Reranker:
-    def __init__(self, state):
+    def __init__(self, state, *, threads=8):
         started = time.perf_counter()
         import numpy as np
         import onnxruntime as ort
@@ -29,7 +29,7 @@ class Reranker:
         self.tokenizer.no_truncation()
         ort.disable_telemetry_events()
         options = ort.SessionOptions()
-        options.intra_op_num_threads = 8
+        options.intra_op_num_threads = threads
         options.inter_op_num_threads = 1
         session = time.perf_counter()
         self.model = ort.InferenceSession(str(folder / 'onnx/model.onnx'), sess_options=options,
