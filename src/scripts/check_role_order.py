@@ -21,6 +21,26 @@ def slots(row):
             (key not in ('actor', 'recipient') or re.fullmatch(r'[一-鿿]{2,5}', value))}
 
 
+def tempo_agrees(topic, body):
+    """Require a single clear recommendation for questions about haste."""
+    def stance(text):
+        if re.search('不可不|不得不|未必|不宜不|不应不|何不|岂|是否', text):
+            return
+        votes = set()
+        for m in re.finditer(r'(不宜|不可|不应|不要|不必|勿|毋|莫|别|宜|应当|当|须|务必|尽快|赶紧)'
+                             r'(?:再|马上|立即)?(急|速|疾|进兵|出兵|缓|持久|暂缓|等候|徐)', text):
+            positive = m[1] in ('宜','应当','当','须','务必','尽快','赶紧')
+            slow = m[2] in ('缓','持久','暂缓','等候','徐')
+            votes.add(positive != slow)
+        if len(votes) == 1:
+            return votes.pop()
+
+    if not re.search('急|速|赶紧|尽快|缓|持久|暂时|马上|立即', topic):
+        return False
+    asked = stance(topic)
+    return asked is not None and asked == stance(body)
+
+
 def hint(row, source):
     fields = slots(row)
     actor, other = fields.get('actor'), fields.get('recipient')
@@ -54,7 +74,7 @@ def hint(row, source):
              for j in range(i+1, min(i+4, len(chars)))]
     for m in re.finditer(speech, text):
         overlap = sorted({p for p in pairs if p in m['body'] and p[0] != p[1]})
-        if overlap:
+        if overlap and tempo_agrees(topic, m['body']):
             return dict(kind='addressed_speech', span=m.span(), quote=source[m.start():m.end()], overlap=overlap)
 
 
