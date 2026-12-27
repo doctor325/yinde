@@ -17,7 +17,10 @@ PAGES = """SELECT page_id,title,book_id,revision_id,source_sha256,blocks_json
 NATIVE = re.compile(r'[，,]\s*[\u3400-\u9fff]{2,10}人也?。')
 
 
-def openings(row, *, include_native=False):
+KIN_OPENING = re.compile(r'[，,]\s*[\u3400-\u9fff]{2,12}(?:子|弟|孫|孙)也。')
+
+
+def openings(row, *, include_native=False, include_kin=False):
     if not row['source_sha256'] or not row['revision_id']:
         return
     blocks = json.loads(row['blocks_json'])
@@ -35,6 +38,8 @@ def openings(row, *, include_native=False):
         match = OPENING.match(text, start+len(name))
         if not match and include_native:
             match = NATIVE.match(text, start+len(name))
+        if not match and include_kin:
+            match = KIN_OPENING.match(text, start+len(name))
         if not match:
             continue
         stop = text.find('。', match.end()-1, start+100)

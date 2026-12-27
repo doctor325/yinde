@@ -32,6 +32,12 @@ def locate(source, name, kind):
         direct = re.search(boundary + rf'(?P<event>{actor}(?:以|于|於)?{date}{end})', text)
         if direct:
             return {'卒年记载': direct.span('event')}
+        # Keep the actor and retrospective interval, without deriving a date.
+        number = r'[一二三四五六七八九十]+'
+        interval = rf'自{number}年(?:军|出征|罢兵|归来|还师)[后後]{number}[岁年]，'
+        dated = re.search(boundary + rf'(?P<event>{actor}{interval}{date}{end})', text)
+        if dated:
+            return {'卒年记载': dated.span('event')}
         # An omitted subject needs both a prior name and a matching
         # retrospective reference to that person's fief or funeral.
         for m in re.finditer(r'(?:^|[。；\n])(?P<event>' + date + end + ')', text):

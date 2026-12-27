@@ -736,7 +736,7 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
     hits=admit(channels);texts=[]
     p = activity_plan or p
     from search import person_recall
-    extra = person_recall.candidates(conn, p, book)
+    extra = person_recall.candidates(conn, p, book, subject_hits=subject)
     person_recall.attach(hits, extra, RERANK_REQUEST_LIMIT)
     if extra:
         channels = (*channels, ('person_opening', [dict(chunk=c) for c, _ in extra]))

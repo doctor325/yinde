@@ -32,12 +32,42 @@ def event_detail(source, plan):
     return None
 
 
-def candidates(conn, plan, book=None):
+def _heading_entry(subject_hits, name, book):
+    """Verify the heading and opening on the same source revision as the hit."""
+    from search import punctuated
+    pages = {}
+    for hit in subject_hits:
+        c = hit['chunk']
+        if (c.get('layer') == 'body' and (not book or book == c['book_id'])
+                and zh.to_simplified(c.get('heading', '').strip()) == name):
+            pages.setdefault(c['page_id'], []).append(c)
+    if not pages:
+        return []
+    matches = []
+    with punctuated.connect() as db:
+        for pid, chunks in pages.items():
+            row = db.execute(person_index.PAGES + ' AND page_id=?', (pid,)).fetchone()
+            if not row:
+                continue
+            for entry in person_index.openings(row, include_native=True, include_kin=True):
+                if (zh.to_simplified(entry['name']) == name
+                        and any(in_scope(c, entry) for c in chunks)):
+                    matches.append(entry)
+                    if len(matches) > 1:
+                        return []
+    return matches
+
+
+def candidates(conn, plan, book=None, *, subject_hits=()):
     subjects = plan.get('subject', ())
     groups = [g for g in plan.get('relation_groups', ()) if g['kind'] != 'cause']
     if len(subjects) != 1 or not groups:
         return []
     entries = person_index.lookup_people(subjects[0]['text'], book)
+    if (not entries and len(groups) == 1 and groups[0]['kind'] == 'death'
+            and plan.get('answer_slots') == ['time'] and not plan.get('constraints')
+            and not plan.get('unsupported')):
+        entries = _heading_entry(subject_hits, subjects[0]['text'], book)
     # Different witnesses may agree, but a shared courtesy name does not
     # license choosing between several people. Never cross the book filter.
     pairs = {(zh.to_simplified(e['name']), zh.to_simplified(e['courtesy'])) for e in entries}
@@ -168,7 +198,7 @@ def family_context(hit, plan):
     narration = event_attachment.narrative(text)
     if len(narration) != len(source):
         return None
-    names = {zh.to_simplified(entry[k]) for k in ('name', 'courtesy')}
+    names = {zh.to_simplified(entry[k]) for k in ('name', 'courtesy') if entry[k]}
     names.add(zh.to_simplified(entry['name'])[1:])
     terms = '|'.join(map(re.escape, groups[0]['terms']))
     shifts = list(_KIN.finditer(narration))

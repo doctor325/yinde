@@ -116,6 +116,28 @@ class OpeningTests(unittest.TestCase):
         for text in ('丙以永興二年卒。','乙臥病三年卒。','永興二年卒。','其子以永興二年卒。'):
             self.assertIsNone(locate(text,'甲乙','time'), text)
 
+    def test_heading_without_courtesy_and_retrospective_year(self):
+        from search.biography_detail import locate
+        from search.person_recall import in_scope
+        row = dict(page_id=2, book_id='test', title='卷二', revision_id=3, source_sha256='q',
+                   blocks_json=json.dumps([dict(kind='heading', text='甲乙丙'),
+                       dict(kind='body', text='甲乙丙，太守丁之子也。'),
+                       dict(kind='heading', text='甲乙丁')]))
+        self.assertFalse(list(openings(row)))
+        entry, = openings(row, include_kin=True)
+        self.assertEqual(entry['courtesy'], '')
+        self.assertEqual(entry['quote'], '甲乙丙，太守丁之子也。')
+        chunk = dict(entry, heading='甲乙丙', layer='body')
+        self.assertTrue(in_scope(chunk, entry))
+        self.assertFalse(in_scope(dict(chunk, revision_id=4), entry))
+        self.assertFalse(in_scope(dict(chunk, parts=[dict(block_index=2)]), entry))
+        text = '乙丙自三年出征後二歲，永興五年薨。'
+        spans = locate(text, entry['name'], 'time')
+        self.assertEqual(text[slice(*spans['卒年记载'])], text[:-1])
+        for other in ('其子' + text, '曰：「' + text + '」', text.replace('，', '，弟丁'),
+                      text.replace('永興五年', '')):
+            self.assertIsNone(locate(other, entry['name'], 'time'), other)
+
     def test_courtesy_option_only_changes_initial_name(self):
         from search.biography_detail import suggestion
         entry, = self.rows('甲乙字子明。')
