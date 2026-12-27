@@ -630,7 +630,7 @@ def wei_ruler_name(sources, book_id, title):
         if row['sort_number'] == 1:
             surname = opening['surname'], reference
         key = opening['title'] + '帝'
-        if key == title:
+        if key == title or (title == '太祖' and text.lstrip().startswith('太祖')):
             annals[row['page_id']] = opening['name'], reference
     if not surname or not surname[0] or len(annals) != 1:
         return None

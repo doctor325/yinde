@@ -849,6 +849,8 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
         review_campaigns(conn, hits[:20], campaign)
     if activity.get('kind') == 'receipt':
         review_receipts(conn, activity, hits[:20], place_forms=activity_places)
+    from search import role_detail
+    role_detail.review(query, hits[:20])
     diagnostics=[dict(chunk_id=h['chunk']['chunk_id'], channel_ranks=h['channel_ranks'],
                       model_rank=model_ranks[h['chunk']['chunk_id']],final_rank=i,
                       score=h['context_relevance_score'], audit_status=h['evidence_audit']['status'],
