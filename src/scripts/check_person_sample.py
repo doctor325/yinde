@@ -1,4 +1,4 @@
-"""Run the frozen four-query sample once, saving private evidence for review."""
+"""Run the frozen search sample once, saving private evidence for review."""
 from contextlib import closing
 from functools import wraps
 import hashlib
@@ -49,11 +49,13 @@ def run(query, cursor):
     return result
 
 
-def main():
+def main(*, roles=False):
     src = Path(__file__).resolve().parents[1]
-    frozen = (src/'docs/independent_person_check.json').read_bytes()
+    fixture = 'role_detail_holdout.json' if roles else 'independent_person_check.json'
+    frozen = (src/'docs'/fixture).read_bytes()
     from datetime import datetime
-    out = src/'data'/datetime.now().strftime('person-check-%Y%m%d-%H%M%S')
+    prefix = 'role-check' if roles else 'person-check'
+    out = src/'data'/datetime.now().strftime(prefix + '-%Y%m%d-%H%M%S')
     print(out, flush=True)
     out.mkdir(exist_ok=False)
     (out/'sample.sha256').write_text(hashlib.sha256(frozen).hexdigest(), encoding='ascii')
@@ -76,4 +78,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--roles', action='store_true', help='Run the frozen role sample')
+    main(roles=parser.parse_args().roles)
