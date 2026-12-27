@@ -4,6 +4,8 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import sqlite3
+import sys
+from datetime import datetime
 from time import perf_counter
 from unittest.mock import patch
 
@@ -14,7 +16,7 @@ from search import evidence_pipeline, person_recall, punctuated_search
 SRC = Path(__file__).resolve().parents[1]
 
 
-def compare(case, cursor, model, order):
+def compare(case, cursor, model, order, output=None):
     evaluate = evidence_pipeline.evaluate
     attach = person_recall.attach
     pools, results, elapsed = {}, {}, {}
@@ -49,6 +51,9 @@ def compare(case, cursor, model, order):
         raise ValueError('Admission changed before pruning')
     # One shared retrieval. Remove both measured branches from the outer timer.
     common = response['elapsed_ms'] - sum(elapsed.values())
+    if output:
+        output.write_text(json.dumps(dict(query=case['query'], common_ms=common,
+                                         elapsed=elapsed, results=results), ensure_ascii=False), encoding='utf8')
     print(case['query'], 'shared_ms', round(common, 1), flush=True)
     with punctuated_search.connect() as db:
         targets = set()
@@ -71,11 +76,24 @@ def compare(case, cursor, model, order):
 def main():
     from semantic_worker import STATE
     from search.semantic_reranker import Reranker
-    cases = json.loads((SRC / 'docs/independent_person_check.json').read_text(encoding='utf8'))['cases']
+    six = sys.argv[1:] == ['--six']
+    if sys.argv[1:] and not six:
+        raise SystemExit('Expected --six or no arguments')
+    fixture = 'reranker_budget_six.json' if six else 'independent_person_check.json'
+    cases = json.loads((SRC / 'docs' / fixture).read_text(encoding='utf8'))['cases']
+    if six:
+        out = SRC / 'data' / datetime.now().strftime('budget-six-%Y%m%d-%H%M%S')
+        out.mkdir()
+        print(out, flush=True)
     model = Reranker(STATE)
     model.score('热身', ['计时'] * 4)
     with closing(sqlite3.connect(config.DB_PATH.as_uri() + '?mode=ro', uri=True)) as db:
         db.row_factory = sqlite3.Row
+        if six:
+            for i, case in enumerate(cases, 1):
+                order = ('full', 'reduced') if i % 2 else ('reduced', 'full')
+                compare(case, db.cursor(), model, order, out / f'{i}.json')
+            return
         compare(cases[0], db.cursor(), model, ('full', 'reduced'))
         compare(cases[2], db.cursor(), model, ('reduced', 'full'))
 
