@@ -20,6 +20,10 @@ def supplements(conn, row):
     roles = json.loads(row['raw'])
     # Probe only two slots. The model frequently puts a non-person in target.
     terms = list(dict.fromkeys(v for v in (roles['actor'], roles['recipient']) if 2 <= len(v) <= 5))
+    return lookup_terms(conn, row["query"], terms)
+
+
+def lookup_terms(conn, query, terms):
     chunks, counts = {}, {}
     for term in terms:
         batch = S.lexical(conn, term, page_size=100)
@@ -28,7 +32,7 @@ def supplements(conn, row):
             chunk = hit['chunk']
             record = chunks.setdefault(chunk['chunk_id'], dict(chunk=chunk, ranks={}))
             record['ranks'][term] = rank
-    query = S.lookup_text(S.normalize(row['query']))
+    query = S.lookup_text(S.normalize(query))
     for term in terms:
         query = query.replace(S.lookup_text(S.normalize(term)), ' ')
     pairs = {word[i:i+2] for word in query.split() for i in range(len(word)-1)}
