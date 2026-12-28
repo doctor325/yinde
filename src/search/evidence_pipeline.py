@@ -803,11 +803,14 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
         # A user's proposed explanation can be false. Rank by the event so
         # material explaining its actual cause can still reach the front.
         ranking_query = f"{frame['person']}为什么{frame['action']}？"
+    rerank_call_ms = 0
     if hits:
         if rerank is None:
             from search.semantic_bridge import worker
             rerank=worker.rerank
+        call_started = time.perf_counter()
         model_report=rerank(ranking_query,texts)
+        rerank_call_ms = round((time.perf_counter()-call_started)*1000, 2)
         scores=model_report['scores']
         if len(scores)!=len(hits) or not all(isinstance(s,(float,int)) and math.isfinite(s) for s in scores):
             raise ValueError('上下文模型返回了无效评分')
@@ -866,6 +869,9 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
                             admitted=sum(name in h['channels'] for h in hits)) for name,items in channels},
         candidate_diagnostics=diagnostics, source_order=source_order,
         candidate_scan=scan,reranker_ms=model_report['ms'],rerank_query=ranking_query,
+        rerank_call_ms=rerank_call_ms,
+        rerank_details={key:model_report[key] for key in
+            ('load_ms','preloaded','tokenize_ms','inference_ms','reused_rows') if key in model_report},
         audit_clues_present=sum(h['evidence_audit']['status']=='clues_present' for h in hits[:20]),
         model='BAAI/bge-reranker-base',model_generation_calls=0,
         elapsed_ms=round((time.perf_counter()-started)*1000,2)),candidate_ids=candidate_ids)

@@ -211,6 +211,8 @@ def lexical(conn, query, book=None, page=1, page_size=20, *, exists_only=False, 
         present = conn.execute('SELECT 1'+sql+' LIMIT 1',args).fetchone() is not None
         return dict(hits=[],total=int(present),book_available=True)
     total = conn.execute('SELECT count(*)'+sql,args).fetchone()[0]
+    if total <= (page-1)*page_size:
+        return dict(hits=[], total=total, book_available=True)
     order = 'bm25(chunk_fts),c.chunk_id' if longer else 'c.chunk_id'
     if source_pages:
         order = f'CASE WHEN c.page_id IN ({placeholders}) THEN 0 ELSE 1 END,'+order
@@ -268,7 +270,9 @@ def _expanded_probes(conn, queries, book=None):
     results = [None] * len(queries)
     for key, group in groups.items():
         start = time.perf_counter()
-        if len(group) == 1:
+        # A standalone two-character LIKE probe needs the count and first page.
+        # Reuse the same covering scan as grouped probes instead of scanning twice.
+        if len(group) == 1 and not (isinstance(key, str) and len(key) == 2 and not group[0][1]):
             found = [lexical(conn, queries[group[0][0]], book, page_size=20)]
         else:
             found = _shared_scan(conn, key, [tail for _, tail in group], book)
@@ -378,6 +382,7 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
         raw = lexical(conn,query,book,page,identity=identity)
         timings['literal_ms'] = round((time.perf_counter()-phase)*1000,2)
         plan, probes, dense = None, [], []
+        short_probes = {}
         batches = [raw['hits']] if mode != 'semantic' else []
         if mode == 'evidence' and place_attestations and raw['book_available']:
             variants, variant_probes = _attested_place_batches(conn, query, book, place_attestations)
@@ -417,6 +422,10 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
             for found, probe in _expanded_probes(conn, plan['search_queries'], book):
                 batches.append(found['hits'])
                 probes.append(probe)
+                if mode == 'evidence' and not book:
+                    terms = tokens(probe['query'])
+                    if len(terms) == 1 and len(terms[0]) == 2:
+                        short_probes[terms[0]] = found
             timings['expanded_lexical_ms'] = round((time.perf_counter()-phase)*1000,2)
         if mode != 'keyword' and raw['book_available']:
             from search.semantic_bridge import worker
@@ -461,8 +470,10 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
         if mode == 'evidence' and not book and evidence is not None and not evidence['pipeline'].get('courtesy_suggestion'):
             from search.parallel_person import suggestion
             try:
-                if notice := suggestion(conn, query):
+                phase = time.perf_counter()
+                if notice := suggestion(conn, query, short_probes=short_probes):
                     result['spelling_suggestion'] = notice
+                timings['spelling_ms'] = round((time.perf_counter()-phase)*1000, 2)
             except (sqlite3.Error, OSError, ValueError, KeyError, TypeError):
                 logging.getLogger(__name__).warning('异写旁证不可用，保留原检索结果', exc_info=True)
         if mode == 'keyword' and annotation_only:

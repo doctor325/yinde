@@ -25,11 +25,15 @@ def ref(c, span):
     return {**{k: c[k] for k in ('book_id', 'page_id', 'revision_id', 'source_sha256', 'chunk_id')}, **span}
 
 
-def discover(conn, name):
+def discover(conn, name, *, short_probes=None):
     """Short surname-preserving alternatives only. Never assert equivalence."""
     if len(name) != 2:
         return
-    literal = S.lexical(conn, name, page_size=12)
+    # Only the current unfiltered query supplies these first-20 pages.
+    # Above 12 hits we discard the whole probe, below it both pages are complete.
+    literal = (short_probes or {}).get(S.tokens(name)[0])
+    if literal is None:
+        literal = S.lexical(conn, name, page_size=12)
     if literal['total'] > 12:
         return
     tried = set()
@@ -75,11 +79,11 @@ def citation(conn, ref):
     return span
 
 
-def suggestion(conn, query):
+def suggestion(conn, query, *, short_probes=None):
     match = re.fullmatch(r'([一-鿿]{2})的?(?:表字|字)(?:叫什么|是什么|叫什麼|是什麼)[？?]?', query.strip())
     if not match or person_index.lookup_people(match[1]):
         return None
-    links = list(discover(conn, match[1]))
+    links = list(discover(conn, match[1], short_probes=short_probes))
     if len(links) != 1:
         return None
     link = links[0]
