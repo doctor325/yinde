@@ -156,6 +156,7 @@ async function punctuatedView(pageId, params, revision) {
     const directory = `#/punctuated?${qs({book:d.book_id})}`;
     const fromDirectory = back.startsWith('#/punctuated?')
       && new URLSearchParams(back.slice('#/punctuated?'.length)).get('book') === d.book_id;
+    if (fromSearch && typeof markPunctuatedReturn === 'function') markPunctuatedReturn(back, revision);
     setReaderBack(fromSearch || fromDirectory ? back : directory, fromSearch ? '返回搜索结果' : '返回本书目录');
     const directoryLink = fromSearch ? `<a class="backlink" href="${directory}">本书目录</a>` : '';
     const citation = quote ? punctuatedCitation(d,quote.text,quote.layer) : '';

@@ -53,6 +53,13 @@ function phraseExpansion(query, explicitStrategy, page, result) {
   return '';
 }
 
+// One in-memory response, reusable only on the next route from its reader.
+// Keep data rather than rendered HTML so reading-mode changes still apply.
+let lastPunctuatedSearch = null;
+function markPunctuatedReturn(back, revision) {
+  if (lastPunctuatedSearch?.hash === back) lastPunctuatedSearch.returnRevision = revision + 1;
+}
+
 async function punctuatedSearchView(params, revision, semantic = false) {
   if (params.source === 'original' || params.edition) return false;
   const boot = window.YindeBoot ? await window.YindeBoot : {mode:'api'};
@@ -84,7 +91,8 @@ async function punctuatedSearchView(params, revision, semantic = false) {
     ${searchHistoryHtml()}
     <p class="quiet">覆盖 ${num(status.manifest.books)} 部、${num(status.manifest.pages)} 篇。未命中不代表原书没有记载。</p>
     <div id="punctuatedSearchResult" aria-live="polite"></div>`;
-  async function search(page=1, record=false) {
+  const library = JSON.stringify(status.manifest.library);
+  async function search(page=1, record=false, returning=false) {
     const query=$('#punctuatedSearchQuery').value.trim();
     if (!query) return;
     const bookSelect=$('#punctuatedSearchBook');
@@ -100,15 +108,20 @@ async function punctuatedSearchView(params, revision, semantic = false) {
     const box=$('#punctuatedSearchResult');
     const current=()=>revision===routeRevision && historyQaRequest===controller && box===$('#punctuatedSearchResult');
     const args={q:query,book,strategy,page:strategy==='keyword'?page:1};
-    history.replaceState(null,'',`#/${route}?${qs({...args,strategy:params.strategy})}`);
+    const hash=`#/${route}?${qs({...args,strategy:params.strategy})}`;
+    const prior=lastPunctuatedSearch;
+    lastPunctuatedSearch=null;
+    const restore=returning && library && prior?.returnRevision===revision &&
+      prior.hash===location.hash && prior.hash===hash && prior.library===library && prior.strategy===strategy;
+    history.replaceState(null,'',hash);
     box.setAttribute('aria-busy','true');
     box.textContent=strategy==='evidence'?'正在查找史料并比较上下文，首次加载本地模型可能较慢…':
       strategy==='keyword'?'正在查找史料…':'正在寻找相关史料，首次加载本地模型可能较慢…';
     try {
-      let result=await api('/api/punctuated/search?'+qs(args),{signal:controller.signal});
+      let result=restore ? prior.result : await api('/api/punctuated/search?'+qs(args),{signal:controller.signal});
       if (!current()) return;
-      const expansion=phraseExpansion(query,params.strategy,page,result);
-      let literalResults='', expansionNote='';
+      const expansion=restore ? null : phraseExpansion(query,params.strategy,page,result);
+      let literal=restore ? prior.literal : null, expansionNote='';
       if (expansion) {
         box.textContent=expansion==='empty'?'未找到直接匹配，正在查找相关史料…':
           '字面匹配来自引语或注释，正在查找其他记载…';
@@ -116,7 +129,7 @@ async function punctuatedSearchView(params, revision, semantic = false) {
           const supplemental=await api('/api/punctuated/search?'+qs({...args,strategy:'evidence'}),{signal:controller.signal});
           if (!current()) return;
           if (supplemental.hits.length) {
-            if (expansion!=='empty') literalResults='<details class="literal-search-matches"><summary>查看字面匹配</summary>'+punctuatedSearchResults(result)+'</details>';
+            if (expansion!=='empty') literal=result;
             result=supplemental;
           }
         } catch (error) {
@@ -124,7 +137,10 @@ async function punctuatedSearchView(params, revision, semantic = false) {
           expansionNote='<p class="quiet">相关史料补查暂不可用。</p>';
         }
       }
+      const literalResults=literal ? '<details class="literal-search-matches"><summary>查看字面匹配</summary>'+punctuatedSearchResults(literal)+'</details>' : '';
       box.innerHTML=punctuatedSearchResults(result)+expansionNote+literalResults;
+      if (library && !expansionNote && !result.evidence_unavailable)
+        lastPunctuatedSearch={hash,library,strategy,result,literal};
       bindPunctuatedCitations(box);
       for (const button of box.querySelectorAll('[data-search-page]')) button.addEventListener('click',()=>search(Number(button.dataset.searchPage)));
     } catch (error) {
@@ -132,7 +148,7 @@ async function punctuatedSearchView(params, revision, semantic = false) {
     } finally { if(current())box.setAttribute('aria-busy','false'); }
   }
   $('#punctuatedSearchForm').addEventListener('submit',event=>{event.preventDefault();return search(1,true);});
-  if(params.q)await search(Math.max(1,Number(params.page)||1));
+  if(params.q)await search(Math.max(1,Number(params.page)||1),false,true);
   return true;
 }
 
