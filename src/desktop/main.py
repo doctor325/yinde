@@ -119,6 +119,9 @@ def main(argv=None):
                       input().value=query;
                       const start=performance.now();
                       find('#punctuatedSearchForm').requestSubmit();
+                      await wait(()=>find('.search-preview .read-link') || box(), '等待候选超时');
+                      const preview_ms=Math.round(performance.now()-start);
+                      const preview=Boolean(find('.search-preview .read-link')) && !box();
                       await wait(box, '搜索未完成');
                       const search_ms=Math.round(performance.now()-start);
                       if (!notice()) throw new Error('未见建议 '+box().innerText.slice(0,100));
@@ -136,7 +139,7 @@ def main(argv=None):
                       const old=box();
                       change.click();
                       await wait(()=>box() && box()!==old && input().value==='李勣','改查未完成');
-                      return {suggested,quote,located:/無恩|无恩/.test(quote),returned,
+                      return {preview,preview_ms,suggested,quote,located:/無恩|无恩/.test(quote),returned,
                               changed:box().textContent.includes('懋功'),search_ms};
                     })().catch(error=>({error:String(error)}))"""
                 elif args.check_search is not None:
@@ -333,7 +336,7 @@ def main(argv=None):
                 if args.check_search is not None:
                     required = {"expected_in_top_five", "evidence_search"}
                 if args.check_spelling:
-                    required = {"suggested", "located", "returned", "changed"}
+                    required = {"preview", "suggested", "located", "returned", "changed"}
                 if (not isinstance(smoke["checks"], dict) or not required.issubset(smoke["checks"])
                         or not all(smoke["checks"][key] is True for key in required)):
                     raise AssertionError(f"window checks failed: {smoke['checks']}")

@@ -154,11 +154,45 @@ class DesktopServer:
                     return
                 if not handler.authorized():
                     return
+                if handler.path.partition("?")[0] == "/api/desktop/search-stream":
+                    return handler.search_stream()
                 if handler.path == "/api/desktop/health":
                     return handler._json({"status": "ready", "application": "yinde-desktop", "version": 1})
                 if handler.path == "/api/desktop/search-history":
                     return handler._json({"history": get_history()})
                 return super(LocalHandler, handler).do_GET()
+
+            def search_stream(handler):
+                from urllib.parse import parse_qsl
+                from search import punctuated_search, semantic_bridge
+                params = dict(parse_qsl(handler.path.partition("?")[2], keep_blank_values=True))
+                handler.close_connection = True
+                handler.send_response(200)
+                handler.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                handler.send_header("Cache-Control", "no-store")
+                handler.send_header("Connection", "close")
+                handler.send_header("X-Content-Type-Options", "nosniff")
+                handler.end_headers()
+
+                def emit(stage, value):
+                    line = json.dumps(dict(stage=stage, value=value), ensure_ascii=False)
+                    handler.wfile.write((line + "\n").encode("utf-8"))
+                    handler.wfile.flush()
+
+                try:
+                    result = handler._with_cur(lambda db: punctuated_search.run(
+                        params.get("q", ""), book=params.get("book") or None,
+                        mode="evidence", cur=db.cursor(), place_attestations=handler.place_attestations,
+                        on_preview=lambda value: emit("preview", value)))
+                    emit("final", result)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    return
+                except (semantic_bridge.SemanticUnavailable, semantic_bridge.SemanticBusy,
+                        FileNotFoundError, ValueError) as exc:
+                    emit("error", str(exc))
+                except Exception:
+                    logging.exception("Desktop search stream failed")
+                    emit("error", "史料检索暂时不可用")
 
             def do_POST(handler):
                 if not handler.authorized():
@@ -223,7 +257,7 @@ class DesktopServer:
                                  ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml"}
                 body = target.read_bytes()
                 if target == frontend / "index.html":
-                    script = f'<script>window.YindeDesktopMode={json.dumps(get_mode())};</script>'
+                    script = f'<script>window.YindeDesktopMode={json.dumps(get_mode())};window.YindeSearchStream=true;</script>'
                     body = body.replace(b'<script src="app.js">', script.encode() + b'<script src="app.js">')
                 handler._send(200, body, content_types.get(target.suffix, "application/octet-stream"))
 

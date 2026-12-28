@@ -60,6 +60,28 @@ function markPunctuatedReturn(back, revision) {
   if (lastPunctuatedSearch?.hash === back) lastPunctuatedSearch.returnRevision = revision + 1;
 }
 
+async function readEvidenceStream(args, signal, preview) {
+  const response=await fetch('/api/desktop/search-stream?'+qs(args), {signal});
+  if (!response.ok || !response.body) throw new Error('无法读取检索结果');
+  const reader=response.body.getReader(), decoder=new TextDecoder();
+  let pending='';
+  try {
+    while (true) {
+      const {done,value}=await reader.read();
+      pending+=decoder.decode(value,{stream:!done});
+      const lines=pending.split('\n');
+      pending=lines.pop();
+      for (const line of lines) {
+        const event=JSON.parse(line);
+        if (event.stage==='error') throw new Error(event.value);
+        if (event.stage==='final') return event.value;
+        if (event.stage==='preview') preview(event.value);
+      }
+      if (done) throw new Error('检索连接已中断');
+    }
+  } finally { reader.releaseLock(); }
+}
+
 async function punctuatedSearchView(params, revision, semantic = false) {
   if (params.source === 'original' || params.edition) return false;
   const boot = window.YindeBoot ? await window.YindeBoot : {mode:'api'};
@@ -117,9 +139,43 @@ async function punctuatedSearchView(params, revision, semantic = false) {
     box.setAttribute('aria-busy','true');
     box.textContent=strategy==='evidence'?'正在查找史料并比较上下文，首次加载本地模型可能较慢…':
       strategy==='keyword'?'正在查找史料…':'正在寻找相关史料，首次加载本地模型可能较慢…';
-    try {
-      let result=restore ? prior.result : await api('/api/punctuated/search?'+qs(args),{signal:controller.signal});
+    let preview=null;
+    function showPreview(value) {
       if (!current()) return;
+      preview=value;
+      box.innerHTML='<section class="search-preview"><p role="status">以下为初步匹配，正在核对上下文。核对后顺序可能变化。</p>'+
+        punctuatedSearchResults(value)+'</section>';
+      bindPunctuatedCitations(box);
+    }
+    if (!restore) prior?.stream?.abort();
+    try {
+      let result;
+      if (restore && prior.pending) {
+        lastPunctuatedSearch=prior;
+        prior.notify=showPreview;
+        controller.signal.addEventListener('abort',()=>{prior.notify=null;},{once:true});
+        if (prior.preview) showPreview(prior.preview);
+        result=await prior.pending;
+      } else if (restore) {
+        result=prior.result;
+      } else if (window.YindeSearchStream && strategy==='evidence') {
+        // Reading a source aborts the view controller, not this one pending request.
+        const stream=new AbortController();
+        const entry={hash,library,strategy,stream,notify:showPreview};
+        controller.signal.addEventListener('abort',()=>{entry.notify=null;},{once:true});
+        lastPunctuatedSearch=entry;
+        entry.pending=readEvidenceStream(args,stream.signal,value=>{
+          entry.preview=value;
+          entry.notify?.(value);
+        }).finally(()=>{entry.notify=null;});
+        result=await entry.pending;
+      } else {
+        result=await api('/api/punctuated/search?'+qs(args),{signal:controller.signal});
+      }
+      if (!current()) return;
+      if (preview && (!result.hits?.length || result.evidence_unavailable)) {
+        throw new Error('上下文核对未完成');
+      }
       const expansion=restore ? null : phraseExpansion(query,params.strategy,page,result);
       let literal=restore ? prior.literal : null, expansionNote='';
       if (expansion) {
@@ -144,7 +200,15 @@ async function punctuatedSearchView(params, revision, semantic = false) {
       bindPunctuatedCitations(box);
       for (const button of box.querySelectorAll('[data-search-page]')) button.addEventListener('click',()=>search(Number(button.dataset.searchPage)));
     } catch (error) {
-      if (current() && error.name!=='AbortError') box.textContent=error.message;
+      if (current() && error.name!=='AbortError') {
+        if (preview) {
+          const note=box.querySelector('.search-preview [role="status"]');
+          if (note) note.textContent='上下文核对未完成，以下仅供查阅。请重新搜索以重试。';
+        } else {
+          lastPunctuatedSearch=null;
+          box.textContent=error.message;
+        }
+      }
     } finally { if(current())box.setAttribute('aria-busy','false'); }
   }
   $('#punctuatedSearchForm').addEventListener('submit',event=>{event.preventDefault();return search(1,true);});
@@ -273,7 +337,7 @@ function punctuatedSearchResults(result) {
     const evidence=hit.advice_evidence || hit.polity_evidence;
     return evidence ? evidence.status==='supported' : hit.evidence_audit?.status==='clues_present';
   });
-  let html=pipeline?'':`<p class="quiet">${result.mode==='keyword'?`共 ${num(result.total)} 个匹配片段 · 第 ${num(result.page)} 页`:`语义候选 ${num(result.candidate_counts.semantic)} 个 · 关键词／规则候选 ${num(result.candidate_counts.keyword)} 个 · 展示前 ${result.hits.length} 个`}
+  let html=pipeline || result.mode==='preview'?'':`<p class="quiet">${result.mode==='keyword'?`共 ${num(result.total)} 个匹配片段 · 第 ${num(result.page)} 页`:`语义候选 ${num(result.candidate_counts.semantic)} 个 · 关键词／规则候选 ${num(result.candidate_counts.keyword)} 个 · 展示前 ${result.hits.length} 个`}
     · ${num(result.elapsed_ms)} ms</p>`;
   if(result.evidence_unavailable)html+='<p role="status">暂时无法核对证据，以下仅展示检索到的史料。</p>';
   html+=spellingSuggestionHtml(result.spelling_suggestion,returnTo);

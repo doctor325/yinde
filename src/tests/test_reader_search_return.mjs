@@ -43,3 +43,46 @@ assert.equal(calls,4);
 context.routeRevision++;
 await show();
 assert.equal(calls,5);
+
+// Desktop streaming: split a Chinese code point across reads, navigate away,
+// return during verification, and finish without issuing a duplicate request.
+const streams=[];
+const note={};
+node.querySelector=()=>note;
+context.window.YindeSearchStream=true;
+context.TextDecoder=TextDecoder;
+context.fetch=async()=>({ok:true,body:new ReadableStream({start(c){streams.push(c);}})});
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+function send(stage,id) {
+  const bytes=new TextEncoder().encode(JSON.stringify({stage,value:{id,hits:[{}],mode:stage}})+'\n');
+  const split=bytes.findIndex(b=>b>127)+1;
+  streams.at(-1).enqueue(bytes.slice(0,split));
+  streams.at(-1).enqueue(bytes.slice(split));
+}
+const first=show();
+await tick();
+send('preview','初步');
+await tick();
+assert.match(node.innerHTML,/初步/);
+readerBack();
+const back=show();
+await tick();
+assert.equal(streams.length,1);
+send('final','核对完成');
+await Promise.all([back,first]);
+assert.equal(node.innerHTML,'result 核对完成');
+
+const stale=submit({preventDefault(){}});
+await tick();
+input.value='新题？';
+const latest=submit({preventDefault(){}});
+await tick();
+send('preview','新材料');
+await tick();
+streams[1].enqueue(new TextEncoder().encode('{"stage":"final","value":{"id":"旧题"}}\n'));
+await stale;
+assert.match(node.innerHTML,/新材料/);
+streams.at(-1).close();
+await latest;
+assert.match(note.textContent,/核对未完成/);
+assert.match(node.innerHTML,/新材料/);

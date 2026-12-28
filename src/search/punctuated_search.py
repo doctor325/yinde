@@ -367,7 +367,7 @@ def _attested_place_batches(conn, query, book, groups):
                          elapsed_ms=round((time.perf_counter()-started)*1000, 2))]
 
 
-def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestations=(), preload_reranker=False):
+def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestations=(), preload_reranker=False, on_preview=None):
     tokens(query)
     if mode not in ('keyword','semantic','hybrid','expanded','relation','evidence'):
         raise ValueError('未知标点版检索方式')
@@ -436,6 +436,11 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
         phase = time.perf_counter()
         hits = raw['hits'] if mode == 'keyword' else fused(dense,batches)
         timings['fusion_ms'] = round((time.perf_counter()-phase)*1000,2)
+        if mode == 'evidence' and hits and on_preview is not None:
+            # Deliver candidates before contextual reranking; no evidence labels yet.
+            on_preview(dict(query=query, book=book, mode='preview', hits=hits[:5],
+                            book_available=True, elapsed_ms=round((time.perf_counter()-started)*1000,2),
+                            candidate_counts=dict(semantic=len(dense), keyword=sum(map(len, batches)))))
         experiment = None
         if mode == 'relation' and raw['book_available']:
             from search import punctuated_relevance
