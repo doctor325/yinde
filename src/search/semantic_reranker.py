@@ -5,8 +5,47 @@ import time
 from pathlib import Path
 
 
+def _verified_tokenizer(folder, files, digest, load, overlap):
+    """Never parse an unverified tokenizer or return before weight verification."""
+    by_name = {item['file']: item for item in files}
+    if len(by_name) != len(files) or not {'tokenizer.json', 'onnx/model.onnx'} <= by_name.keys():
+        raise ValueError('Incomplete or duplicate reranker receipt')
+
+    def verify(item):
+        if digest(folder / item['file']) != item['sha256']:
+            raise ValueError('Reranker digest mismatch')
+
+    def weights():
+        start = time.perf_counter()
+        verify(by_name['onnx/model.onnx'])
+        return time.perf_counter() - start
+
+    def tokenizer():
+        start = time.perf_counter()
+        value = load(str(folder / 'tokenizer.json'))
+        return value, time.perf_counter() - start
+
+    start = time.perf_counter()
+    for item in files:
+        if item['file'] != 'onnx/model.onnx':
+            verify(item)
+    assets = time.perf_counter() - start
+    if overlap:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(weights)
+            value, token_time = tokenizer()
+            weight_time = pending.result()
+    else:
+        weight_time = weights()
+        value, token_time = tokenizer()
+    timings = dict(verify=assets+weight_time, weight_verify=weight_time,
+                   tokenizer=token_time, preparation=time.perf_counter()-start)
+    return value, {k: round(v*1000, 2) for k,v in timings.items()}
+
+
 class Reranker:
-    def __init__(self, state, *, threads=8):
+    def __init__(self, state, *, threads=8, overlap=False):
         started = time.perf_counter()
         import numpy as np
         import onnxruntime as ort
@@ -17,12 +56,8 @@ class Reranker:
         receipt = json.loads((folder / 'receipt.json').read_text(encoding='utf-8'))
         if receipt['revision'] != REVISION:
             raise ValueError('Unexpected reranker revision')
-        verify = time.perf_counter()
-        for item in receipt['files']:
-            if digest(folder / item['file']) != item['sha256']:
-                raise ValueError('Reranker digest mismatch')
-        verified = time.perf_counter()
-        self.tokenizer = Tokenizer.from_file(str(folder / 'tokenizer.json'))
+        self.tokenizer, preparation = _verified_tokenizer(
+            folder, receipt['files'], digest, Tokenizer.from_file, overlap)
         self.tokenizer.no_padding()
         self._batches = OrderedDict()
         # Preserve the question, limit only candidate text, record truncations below.
@@ -37,7 +72,7 @@ class Reranker:
         self.inputs = {x.name for x in self.model.get_inputs()}
 
         self.load_ms = dict(total=round((time.perf_counter()-started)*1000, 2),
-                            verify=round((verified-verify)*1000, 2),
+                            **preparation,
                             session=round((time.perf_counter()-session)*1000, 2))
 
     def score(self, query, texts, *, batch_size=4):
