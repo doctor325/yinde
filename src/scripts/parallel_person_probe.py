@@ -65,11 +65,17 @@ def discover(conn, name):
                                    status='possible_parallel_only')
 
 
+def attribute_owner(row):
+    """Only accept an explicit possessor among the verbatim model mentions."""
+    matches = {name for name in names(row).values()
+               if re.search(re.escape(name) + r'的?(?:表字|字叫什么|字是什么)', row['query'])}
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
 def candidates(conn, row):
     """Attribute questions use a source opening, never an attribute as a person."""
-    fields = names(row)
-    name = fields.get('actor')
-    if not name or not re.search('表字|字叫什么|字是什么', row['query']):
+    name = attribute_owner(row)
+    if not name:
         return []
     direct = person_index.lookup_people(name)
     links = [dict(opening=e, status='indexed_opening') for e in direct]
