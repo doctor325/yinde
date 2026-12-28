@@ -15,7 +15,7 @@ def main():
  archive=CArchiveReader(str(exe)).open_embedded_archive('PYZ.pyz')
  names=['search.evidence_pipeline','search.punctuated_roles','search.punctuated_relevance',
         'search.activity_context','search.biography_lookup','search.receipt_evidence',
-        'search.reward_recall','search.punctuated_search',
+        'search.reward_recall','search.punctuated_search','search.parallel_person',
         'search.person_references','search.patient_references','search.biography_office',
         'search.event_links','search.relative_time','search.block_page_cache','search.result_block',
         'search.office_events','search.departure_speech','search.causal_evidence',

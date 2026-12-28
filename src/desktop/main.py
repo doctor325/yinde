@@ -35,7 +35,12 @@ def main(argv=None):
     parser.add_argument("--expected-chunk", type=int, help="要求在前五条中显示的片段 ID")
     parser.add_argument("--require-semantic", action="store_true", help="验收必须包含实际可用的语义索引")
     parser.add_argument("--require-punctuated", action="store_true", help="验收必须包含本机标点本阅读")
+    parser.add_argument("--check-spelling", action="store_true", help="仅验收异写建议、出处返回及改查")
     args = parser.parse_args(argv)
+    if args.check_spelling:
+        if args.check_search is not None or args.require_semantic or args.require_punctuated or args.smoke_test:
+            parser.error("--check-spelling 需单独使用")
+        args.smoke_test = True
     if (args.check_search is None) != (args.expected_chunk is None):
         parser.error("--check-search 和 --expected-chunk 需要一起指定")
     if args.check_search is not None:
@@ -95,7 +100,46 @@ def main(argv=None):
                 def receive(result):
                     smoke["checks"] = result
                     finished.set()
-                if args.check_search is not None:
+                if args.check_spelling:
+                    script = r"""(async () => {
+                      const find = selector => document.querySelector(selector);
+                      const wait = async (predicate, label) => {
+                        const deadline = Date.now()+90000;
+                        while (!predicate()) {
+                          if (Date.now()>deadline) throw new Error(label);
+                          await new Promise(resolve=>setTimeout(resolve,100));
+                        }
+                      };
+                      const input = () => find('#punctuatedSearchQuery');
+                      const box = () => find('#punctuatedSearchResult[aria-busy="false"]');
+                      const notice = () => box()?.querySelector('details.card');
+                      const query = '李绩的表字叫什么？';
+                      location.hash = '#/search';
+                      await wait(input, '搜索框未显示');
+                      input().value=query;
+                      const start=performance.now();
+                      find('#punctuatedSearchForm').requestSubmit();
+                      await wait(box, '搜索未完成');
+                      const search_ms=Math.round(performance.now()-start);
+                      if (!notice()) throw new Error('未见建议 '+box().innerText.slice(0,100));
+                      notice().querySelector('summary').click();
+                      const suggested=notice().open && notice().textContent.includes('李勣');
+                      const original=location.hash;
+                      notice().querySelector('li a').click();
+                      await wait(()=>find('.punctuated-body .punctuated-match') && find('#readerBack:not([hidden])'), '旁证未定位');
+                      const quote=find('.punctuated-body .punctuated-match').textContent;
+                      find('#readerBack').click();
+                      await wait(notice, '未返回建议');
+                      const returned=location.hash===original && input().value===query;
+                      if (!notice().open) notice().querySelector('summary').click();
+                      const change=[...notice().querySelectorAll('a')].find(a=>a.textContent.includes('改查'));
+                      const old=box();
+                      change.click();
+                      await wait(()=>box() && box()!==old && input().value==='李勣','改查未完成');
+                      return {suggested,quote,located:/無恩|无恩/.test(quote),returned,
+                              changed:box().textContent.includes('懋功'),search_ms};
+                    })().catch(error=>({error:String(error)}))"""
+                elif args.check_search is not None:
                     script = r"""(async ([query, expected]) => {
                       const until = async (ready) => {
                         const deadline = Date.now() + 90000;
@@ -270,7 +314,7 @@ def main(argv=None):
                     punctuated_relation_experiment:relationExperiment,punctuated_evidence_pipeline:evidencePipeline};
                 })().catch(error => ({error: String(error)}))"""
                 window.evaluate_js(script, callback=receive)
-                if not finished.wait(180):
+                if not finished.wait(300 if args.check_spelling else 180):
                     raise TimeoutError("窗口验收脚本超时")
                 required = {"health", "books_loaded", "search_has_hits", "simplified", "original_restored",
                             "special_preserved", "html_escaped", "preferences_persisted", "book_route", "qa_route",
@@ -288,6 +332,8 @@ def main(argv=None):
                         required.add('punctuated_evidence_pipeline')
                 if args.check_search is not None:
                     required = {"expected_in_top_five", "evidence_search"}
+                if args.check_spelling:
+                    required = {"suggested", "located", "returned", "changed"}
                 if (not isinstance(smoke["checks"], dict) or not required.issubset(smoke["checks"])
                         or not all(smoke["checks"][key] is True for key in required)):
                     raise AssertionError(f"window checks failed: {smoke['checks']}")
@@ -335,6 +381,8 @@ def main(argv=None):
                 smoke["semantic_worker_stopped"] = False
                 smoke["completed"] = False
             report = "window-search.json" if args.check_search is not None else "window-smoke.json"
+            if args.check_spelling:
+                report = "window-spelling.json"
             (state / report).write_text(json.dumps(smoke, ensure_ascii=False, indent=2), encoding="utf-8")
             return 0 if smoke["completed"] else 1
         return 0
