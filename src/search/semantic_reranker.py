@@ -40,12 +40,14 @@ class Reranker:
                             verify=round((verified-verify)*1000, 2),
                             session=round((time.perf_counter()-session)*1000, 2))
 
-    def score(self, query, texts):
+    def score(self, query, texts, *, batch_size=4):
         from search.zh import to_simplified
         if not isinstance(query, str) or not 1 <= len(query.strip()) <= 300:
             raise ValueError('Invalid query')
         if not isinstance(texts, list) or len(texts) > 120 or any(not isinstance(t, str) or len(t) > 1000 for t in texts):
             raise ValueError('Invalid candidates')
+        if type(batch_size) is not int or batch_size not in (2, 4):
+            raise ValueError('Invalid reranker batch size')
         started = time.perf_counter()
         question = to_simplified(query)
         pairs = [(question, to_simplified(t)) for t in texts]
@@ -63,8 +65,8 @@ class Reranker:
         scores = self.np.empty(len(texts), dtype='float32')
         order = sorted(range(len(texts)), key=lambda i: lengths[i])
         reused = 0
-        for lo in range(0, len(order), 4):
-            ids = order[lo:lo+4]
+        for lo in range(0, len(order), batch_size):
+            ids = order[lo:lo+batch_size]
             batch = [encoded[i] for i in ids]
             width = max(len(x.ids) for x in batch)
             for item in batch:

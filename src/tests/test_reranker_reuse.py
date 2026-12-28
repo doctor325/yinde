@@ -41,3 +41,10 @@ class Reuse(unittest.TestCase):
         self.assertEqual(changed['scores'][1], 4)
         self.assertEqual(r.score('b', texts)['reused_rows'], 0)
         self.assertEqual(r.score('a ' * 40, texts)['truncated_indices'], [4])
+        smaller = r.score('a', texts, batch_size=2)
+        self.assertEqual(smaller['reused_rows'], 1)  # unchanged trailing singleton
+        self.assertEqual(smaller['scores'], changed['scores'])
+        self.assertEqual(r.score('a', texts, batch_size=2)['reused_rows'], len(texts))
+        self.assertEqual(r.score('a', texts)['reused_rows'], len(texts))
+        with self.assertRaises(ValueError):
+            r.score('a', texts, batch_size=0)
