@@ -458,6 +458,13 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
             result['query_plan'] = evidence['query_plan']
             result['evidence_pipeline'] = evidence['pipeline']
             result['audited_candidate_ids'] = evidence['candidate_ids']
+        if mode == 'evidence' and not book and evidence is not None and not evidence['pipeline'].get('courtesy_suggestion'):
+            from search.parallel_person import suggestion
+            try:
+                if notice := suggestion(conn, query):
+                    result['spelling_suggestion'] = notice
+            except (sqlite3.Error, OSError, ValueError, KeyError, TypeError):
+                logging.getLogger(__name__).warning('异写旁证不可用，保留原检索结果', exc_info=True)
         if mode == 'keyword' and annotation_only:
             result['reference_expansion'] = True
         if experiment is not None:
@@ -479,7 +486,7 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
         logger.addHandler(RotatingFileHandler(punctuated.index_path().parent/'search-queries.jsonl',maxBytes=5000000,backupCount=2,encoding='utf8'))
         logger.setLevel(logging.INFO);logger.propagate=False
     result['trace_id']=uuid.uuid4().hex
-    logger.info(json.dumps({**{k:v for k,v in result.items() if k not in ('hits', 'people')},'selected':[
+    logger.info(json.dumps({**{k:v for k,v in result.items() if k not in ('hits', 'people', 'spelling_suggestion')},'selected':[
         dict(chunk_id=h['chunk']['chunk_id'],page_id=h['chunk']['page_id'],revision_id=h['chunk']['revision_id'],
              **({'evidence_audit':h['evidence_audit'],'context_relevance_score':h['context_relevance_score']} if 'evidence_audit' in h else {}),
              **({'relation_clues':h['relation_clues']} if 'relation_clues' in h else {})) for h in hits]},ensure_ascii=False))

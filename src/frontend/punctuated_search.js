@@ -233,6 +233,18 @@ function punctuatedHitContext(hit, returnTo) {
   }).join('')}</details>`;
 }
 
+function spellingSuggestionHtml(notice, returnTo) {
+  if(!notice) return '';
+  const {name, opening, witnesses}=notice;
+  const target='#/search?'+qs({q:opening.name,strategy:'keyword'});
+  const evidence=witnesses.map(ref=>
+    `<li><a href="${esc(punctuatedHitLink(ref,returnTo))}">${esc(ref.title)}</a> · ${esc(ref.quote)}</li>`).join('');
+  return `<details class="card"><summary>你指的是${esc(opening.title)}中的「${esc(opening.name)}」吗？</summary>
+    <p>两处引文相近，尚不能确定「${esc(name)}」和「${esc(opening.name)}」是同一人。以下保留原字。</p>
+    <ul>${evidence}</ul>
+    <a href="${esc(punctuatedHitLink(opening,returnTo))}">查看传记开篇</a> · <a href="${esc(target)}">改查「${esc(opening.name)}」</a></details>`;
+}
+
 function punctuatedSearchResults(result) {
   // Carry the complete search state with the source link, including pagination
   // and strategy. This also works after refreshing or opening a new tab.
@@ -248,6 +260,7 @@ function punctuatedSearchResults(result) {
   let html=pipeline?'':`<p class="quiet">${result.mode==='keyword'?`共 ${num(result.total)} 个匹配片段 · 第 ${num(result.page)} 页`:`语义候选 ${num(result.candidate_counts.semantic)} 个 · 关键词／规则候选 ${num(result.candidate_counts.keyword)} 个 · 展示前 ${result.hits.length} 个`}
     · ${num(result.elapsed_ms)} ms</p>`;
   if(result.evidence_unavailable)html+='<p role="status">暂时无法核对证据，以下仅展示检索到的史料。</p>';
+  html+=spellingSuggestionHtml(result.spelling_suggestion,returnTo);
   if(pipeline?.courtesy_suggestion){
     const {opening,query}=pipeline.courtesy_suggestion;
     const target='#/search?'+qs({q:query,book:result.book,strategy:'evidence'});
