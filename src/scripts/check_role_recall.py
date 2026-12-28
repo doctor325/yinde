@@ -43,9 +43,9 @@ def lookup_terms(conn, query, terms):
                                                   min(x['ranks'].values()), x['chunk']['chunk_id'])), counts
 
 
-def run(conn, cursor, row):
+def run(conn, cursor, row, *, retrieve=supplements):
     start = perf_counter()
-    candidates, counts = supplements(conn, row)
+    candidates, counts = retrieve(conn, row)
     lookup = round(perf_counter()-start, 3)
     attach = person_recall.attach
     original, added = [], []

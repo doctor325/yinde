@@ -29,13 +29,13 @@ def spelling(conn, fields):
         return dict(term='魏徵', references=refs)
 
 
-def probe(conn, d):
-    fields = slots(d['probe']['model'])
+def collect(conn, row):
+    fields = slots(row)
     terms = list(dict.fromkeys(fields[k] for k in ('actor', 'recipient') if k in fields))
     variant = spelling(conn, fields)
     if variant:
         terms.append(variant['term'])
-    pool, counts = lookup_terms(conn, d['query'], terms)
+    pool, counts = lookup_terms(conn, row['query'], terms)
     # A short question may use a modern compound for a one-character noun.
     # Test content overlap within a matching biography as a separate ablation.
     topic = S.normalize(fields.get('target', ''))
@@ -47,6 +47,11 @@ def probe(conn, d):
         in_bio = S.normalize(c.get('heading') or '') in terms
         return not (in_bio and chars.intersection(S.normalize(c['text_orig'])))
 
+    return pool, counts, variant, key
+
+
+def probe(conn, d):
+    pool, counts, variant, key = collect(conn, d['probe']['model'])
     existing = set(d['audited_candidate_ids'])
     new = [x for x in pool if x['chunk']['chunk_id'] not in existing]
     return dict(variant=variant, counts=counts, size=len(pool), original=sorted(existing),
