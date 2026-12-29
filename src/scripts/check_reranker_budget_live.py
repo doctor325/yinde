@@ -16,7 +16,7 @@ from search import evidence_pipeline, person_recall, punctuated_search
 SRC = Path(__file__).resolve().parents[1]
 
 
-def compare(case, cursor, model, order, output=None):
+def compare(case, cursor, model, order, output=None, *, selector=None):
     evaluate = evidence_pipeline.evaluate
     attach = person_recall.attach
     pools, results, elapsed = {}, {}, {}
@@ -28,7 +28,8 @@ def compare(case, cursor, model, order, output=None):
                 rows = [(h['chunk']['chunk_id'], dict(h['channel_ranks'])) for h in hits]
                 pools[mode] = rows
                 if mode == 'reduced':
-                    keep = set(shortlist(rows, (3 * len(rows) + 3) // 4))
+                    keep = set(selector(query, hits) if selector else
+                               shortlist(rows, (3 * len(rows) + 3) // 4))
                     hits[:] = [h for h in hits if h['chunk']['chunk_id'] in keep]
 
             def score(q, texts):
@@ -71,6 +72,8 @@ def compare(case, cursor, model, order, output=None):
         print(mode, len(rows), 'rerank_ms', data['reranker_ms'], 'branch_ms', round(elapsed[mode], 1),
               'top', top, 'quote_ranks', [r['final_rank'] for r in rows if r['chunk_id'] in targets],
               'clues', clues, flush=True)
+
+    return results
 
 
 def main():
