@@ -1,9 +1,31 @@
 import unittest
 
-from search.role_detail import locate, parse
+from search.role_detail import locate, parse, strike_spans
 
 
 class Roles(unittest.TestCase):
+    def test_strike_roles(self):
+        frame = parse('甲乙丙当时拿什么东西打丁戊？')
+        self.assertEqual(frame, dict(kind='strike', actor='甲乙丙', patient='丁戊'))
+        reverse = parse('丁戊用什么击打甲乙丙？')
+        for text, tool in [('甲乙丙以木杖擊丁戊。', '木杖'),
+                           ('他人取匕首。甲乙丙奪己庚玉笏，遂擊丁戊。', '玉笏')]:
+            direction, refs = locate(frame, text, '')
+            self.assertFalse(direction)
+            self.assertEqual(text[slice(*refs['所用器物'])], tool)
+            self.assertTrue(locate(reverse, text, '')[0])
+
+    def test_strike_uncertain(self):
+        frame = parse('甲乙丙用什么打丁戊？')
+        for text in ('甲乙丙欲以杖擊丁戊。', '甲乙丙未以木杖擊丁戊。',
+                     '甲乙丙以杖擊之。', '曰：「甲乙丙以杖擊丁戊。」',
+                     '甲乙丙取匕首，己庚以杖擊丁戊。', '乙丙持劍擊戊。',
+                     '甲乙丙持劍擊丁戊。丁戊持刀擊甲乙丙。'):
+            self.assertIsNone(locate(frame, text, '丁戊'), text)
+        short = '乙丙夺己庚玉笏，挺而击戊。'
+        self.assertIsNone(strike_spans(frame, short, '他人', abbreviated=True))
+        self.assertTrue(strike_spans(frame, short, '丁戊', abbreviated=True))
+
     def test_courtesy(self):
         q = parse('甲乙的表字叫什么？')
         self.assertTrue(locate(q, '甲乙，字仲文。', '甲乙'))

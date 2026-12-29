@@ -853,7 +853,11 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
     if activity.get('kind') == 'receipt':
         review_receipts(conn, activity, hits[:20], place_forms=activity_places)
     from search import role_detail
-    role_detail.review(query, hits[:20])
+    # Keep the evidence question separate from the plan used to retrieve these hits.
+    if role := role_detail.parse(query):
+        if role['kind'] == 'strike':
+            p['evidence_question'] = dict(**role, answer_slot='instrument')
+        role_detail.review(query, hits[:20], frame=role)
     diagnostics=[dict(chunk_id=h['chunk']['chunk_id'], channel_ranks=h['channel_ranks'],
                       model_rank=model_ranks[h['chunk']['chunk_id']],final_rank=i,
                       score=h['context_relevance_score'], audit_status=h['evidence_audit']['status'],

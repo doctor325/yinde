@@ -6,6 +6,8 @@ from search.polity_evidence import Sources, source_ref, wei_ruler_name
 
 NAME = r'[\u3400-\u9fff]{2,4}?'
 QUESTIONS = {
+    'strike': (rf'(?P<actor>{NAME})(?:当时)?(?:拿|用|拿着|使用)(?:什么|啥|何物)(?:东西|器物|武器)?'
+               rf'(?:来)?(?:打|击打|击)(?P<patient>{NAME})的?'),
     'courtesy': rf'(?P<actor>{NAME})的?(?:表字|字)(?:是什么|是啥|叫什么|为何|什么)',
     'appointment': rf'(?P<actor>{NAME})(?:任命|拜)(?P<patient>{NAME})(?:做|为|当)?(?:什么|何种)官(?:职)?',
     'office': (rf'(?P<helper>{NAME})(?:追回|追还)(?P<patient>{NAME})[之以]?[后後]，?'
@@ -32,6 +34,39 @@ def actor_form(name):
     return f'(?:{name}|{name[1:]})'
 
 
+# Only accept a concrete implement adjacent to the strike or carried through
+# an uninterrupted sequence. The possessor of a seized object is not its user.
+IMPLEMENT = r'(?:象笏|玉笏|笏|匕首|铁杖|木杖|杖|铁锤|锤|剑|刀|戟|矛|鞭|棒|槊|斧|石)'
+
+
+def strike_spans(frame, body, head, *, abbreviated=False):
+    if frame['actor'] == frame['patient']:
+        return
+    matches = []
+    for reverse in (False, True):
+        actor, target = frame['actor'], frame['patient']
+        if reverse:
+            actor, target = target, actor
+        if abbreviated:
+            if head != target or len(actor) != 3 or actor_form(actor) == actor:
+                continue
+            actor, target = actor[1:], actor_form(target)
+        # A retrospective list can mention a different implement in the
+        # preceding clause. Never take that earlier object as the weapon.
+        lead = r'(?:，?但记其?(?:倒)?用[\u3400-\u9fff]{1,6}以?(?:追|退|拒|破)[\u3400-\u9fff]{1,5}，)?'
+        direct = lead + r'(?:以|执|持|用)'
+        seize = r'(?:知不可[^，。；\s]{1,6}，)?(?:遽|遂|乃)?夺(?:其|[\u3400-\u9fff]{2,3}?)??'
+        for prefix, link in ((direct, r'(?:而|，遂)?'), (seize, r'，(?:挺而|遂|乃|因|即)')):
+            pattern = (rf'(?:^|[。！？；\n])\s*(?P<event>{actor}{prefix}'
+                       rf'(?P<tool>{IMPLEMENT}){link}(?:击|打){target})(?=[，。；！？]|$)')
+            for m in re.finditer(pattern, body):
+                if re.search('未|欲|将|勿|莫|令|使|不敢|不得|不能', m['event']):
+                    continue
+                matches.append((reverse, {'行动者与击打对象': m.span('event'), '所用器物': m.span('tool')}))
+    if len(matches) == 1:
+        return matches[0]
+
+
 def locate(frame, source, heading):
     """Return original spans and role direction. Short names require local anchors."""
     text = zh.to_simplified(source)
@@ -41,6 +76,8 @@ def locate(frame, source, heading):
     actor, kind = frame['actor'], frame['kind']
     head = zh.to_simplified(heading.strip())
     boundary = r'(?:^|[。！？；\n])\s*'
+    if kind == 'strike':
+        return strike_spans(frame, body, head)
     if kind == 'courtesy' and actor == head:
         m = re.match(rf'\s*(?P<fact>{actor}，?字{NAME})(?=[，。；])', body)
         if m:
@@ -101,23 +138,50 @@ def locate(frame, source, heading):
                                '理由与建议': (m.end(), m.end()+quote.end())}
 
 
-def review(query, hits):
-    frame = parse(query)
+def corroborated_strike(frame, c, sources, anchors):
+    text = zh.to_simplified(c['text_orig'])
+    if len(text) != len(c['text_orig']):
+        return
+    match = strike_spans(frame, event_attachment.narrative(text),
+                         zh.to_simplified(c.get('heading', '').strip()), abbreviated=True)
+    if not match:
+        return
+    reverse, spans = match
+    tool = text[slice(*spans['所用器物'])]
+    evidence = anchors.get((reverse, tool))
+    if not evidence or (not reverse, tool) in anchors:
+        return
+    _, blocks = sources.page(c['page_id'])
+    start = c['parts'][0]['block_index']
+    title = next((b for b in reversed(blocks[:start]) if b['kind'] == 'heading'), None)
+    if not title or title['text'].strip() != c['heading'].strip():
+        return
+    refs = {label: sources.check(source_ref(c, *span)) for label, span in spans.items()}
+    refs['双方全名与同一器物旁证'] = evidence
+    return reverse, refs
+
+
+def review(query, hits, *, frame=None):
+    frame = frame or parse(query)
     if not frame:
         return
     with punctuated.connect() as library:
         sources = Sources(None, library, None)
+        anchors = {}
+        pending = []
         for hit in hits:
             c = hit['chunk']
             if c['layer'] != 'body' or hit.get('advice_evidence') or hit.get('polity_evidence'):
                 continue
             match = locate(frame, c['text_orig'], c.get('heading', ''))
             if not match:
+                if frame['kind'] == 'strike':
+                    pending.append(hit)
                 continue
             reversed_roles, spans = match
             try:
                 refs = {label: sources.check(source_ref(c, *span)) for label, span in spans.items()}
-                if frame['kind'] not in ('office', 'appointment'):
+                if frame['kind'] not in ('office', 'appointment', 'strike'):
                     _, blocks = sources.page(c['page_id'])
                     start = c['parts'][0]['block_index']
                     title = next((b for b in reversed(blocks[:start]) if b['kind'] == 'heading'), None)
@@ -130,9 +194,24 @@ def review(query, hits):
                     refs['称谓依据'] = sources.check(identity[1][-1][1])
             except ValueError:
                 continue
-            hit['role_detail'] = dict(citations=refs, reversed=reversed_roles)
-            audit = hit['evidence_audit']
-            if reversed_roles:
-                audit.update(status='insufficient', missing=['原文行动方向与问句相反'])
-            else:
-                audit.update(status='clues_present', missing=[])
+            if frame['kind'] == 'strike':
+                tool = zh.to_simplified(refs['所用器物']['quote'])
+                anchors.setdefault((reversed_roles, tool), refs['行动者与击打对象'])
+            mark(hit, reversed_roles, refs)
+        if anchors:
+            for hit in pending:
+                try:
+                    result = corroborated_strike(frame, hit['chunk'], sources, anchors)
+                except ValueError:
+                    continue
+                if result:
+                    mark(hit, *result)
+
+
+def mark(hit, reversed_roles, refs):
+    hit['role_detail'] = dict(citations=refs, reversed=reversed_roles)
+    audit = hit['evidence_audit']
+    if reversed_roles:
+        audit.update(status='insufficient', missing=['原文行动方向与问句相反'])
+    else:
+        audit.update(status='clues_present', missing=[])
