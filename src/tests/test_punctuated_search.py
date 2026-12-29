@@ -199,6 +199,32 @@ class Search(unittest.TestCase):
             self.assertEqual(evaluate.call_args.args[3],[[literal],[body]])
             self.assertEqual(calls,[('某将破敌军于北城','a'),('某将破敌军于北城','a'),('敌军 北城','a')])
 
+    def test_early_strike_source_only(self):
+        from search import role_detail
+        from copy import deepcopy
+        query = '甲乙用什么打丙丁？'
+        frame = role_detail.parse(query)
+        first = [dict(chunk=dict(chunk_id=i)) for i in range(5)]
+        fallback = [dict(chunk=dict(chunk_id=8), private_score=42)]
+        dense = [first[0], fallback[0]]
+        original = deepcopy((first, fallback, dense))
+
+        def mark(q, candidates, *, frame):
+            self.assertEqual([h['chunk']['chunk_id'] for h in candidates], [0,1,2,3,4,8])
+            candidates[5]['role_detail'] = dict(reversed=False)
+            candidates[5]['evidence_audit']['status'] = 'clues_present'
+
+        with patch.object(role_detail, 'review', side_effect=mark):
+            rows = S._strike_preview(query, frame, first, fallback, dense)
+        self.assertEqual(rows, [dict(chunk=dict(chunk_id=8), channels=['grounded']), *first[:4]])
+        self.assertEqual((first, fallback, dense), original)
+
+        def opposite(q, candidates, *, frame):
+            candidates[5]['role_detail'] = dict(reversed=True)
+
+        with patch.object(role_detail, 'review', side_effect=opposite):
+            self.assertEqual(S._strike_preview(query, frame, first, fallback, dense), first)
+
     def test_preload_only_for_evidence_and_keep_sources_on_rerank_failure(self):
         from contextlib import nullcontext
         from search import evidence_pipeline, semantic_bridge

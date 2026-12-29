@@ -313,6 +313,35 @@ def fused(dense, batches, limit=20):
     return selected
 
 
+def _strike_preview(query, frame, fused_hits, grounded, dense):
+    """Surface one source early. Never attach a provisional audit to a result."""
+    from search import role_detail
+    first = fused_hits[:5]
+    # The final scorer receives the original hits, in their original order.
+    # Only copy the source payload into a temporary review record.
+    unique = {}
+    for group, channel in ((first, None), (grounded, 'grounded'),
+                           (fused_hits[5:], None), (dense, 'semantic')):
+        for hit in group:
+            c = hit['chunk']
+            row = dict(chunk=c, channels=[channel]) if channel else hit
+            unique.setdefault(c['chunk_id'], row)
+    candidates = [dict(chunk=h['chunk'], evidence_audit={}) for h in unique.values()]
+    try:
+        role_detail.review(query, candidates, frame=frame)
+    except (sqlite3.Error, OSError, ValueError, KeyError, TypeError):
+        logging.getLogger(__name__).warning('预览核对不可用，保留原候选', exc_info=True)
+        return first
+    for hit in candidates:
+        # A contrary passage without its role warning can be misleading.
+        if hit.get('role_detail', {}).get('reversed') is False:
+            chunk = hit['chunk']
+            if any(h['chunk']['chunk_id'] == chunk['chunk_id'] for h in first):
+                return first
+            return [unique[chunk['chunk_id']], *first[:4]]
+    return first
+
+
 def _event_location_probe(query, raw):
     """Form a conjunction for a short military event with an explicit location."""
     if not raw['hits'] or raw['total'] != len(raw['hits']):
@@ -436,11 +465,26 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
         phase = time.perf_counter()
         hits = raw['hits'] if mode == 'keyword' else fused(dense,batches)
         timings['fusion_ms'] = round((time.perf_counter()-phase)*1000,2)
-        if mode == 'evidence' and hits and on_preview is not None:
-            # Deliver candidates before contextual reranking; no evidence labels yet.
-            on_preview(dict(query=query, book=book, mode='preview', hits=hits[:5],
-                            book_available=True, elapsed_ms=round((time.perf_counter()-started)*1000,2),
-                            candidate_counts=dict(semantic=len(dense), keyword=sum(map(len, batches)))))
+        preview_options = {}
+        if mode == 'evidence' and on_preview is not None and raw['book_available']:
+            from search import role_detail
+            frame = role_detail.parse(query)
+
+            def preview(rows):
+                if rows:
+                    on_preview(dict(query=query, book=book, mode='preview', hits=rows,
+                                    book_available=True, elapsed_ms=round((time.perf_counter()-started)*1000,2),
+                                    candidate_counts=dict(semantic=len(dense), keyword=sum(map(len, batches)))))
+
+            if frame and frame['kind'] == 'strike':
+                def after_grounding(grounded):
+                    start = time.perf_counter()
+                    rows = _strike_preview(query, frame, hits, grounded, dense)
+                    timings['preview_review_ms'] = round((time.perf_counter()-start)*1000, 2)
+                    preview(rows)
+                preview_options['on_grounded'] = after_grounding
+            else:
+                preview(hits[:5])
         experiment = None
         if mode == 'relation' and raw['book_available']:
             from search import punctuated_relevance
@@ -454,7 +498,7 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
             places = [p['query'] for p in probes if p.get('kind') == 'attested_place_variant']
             from search.semantic_bridge import SemanticUnavailable, SemanticBusy
             try:
-                evidence = evidence_pipeline.evaluate(query,conn,dense,batches,book,activity_places=places)
+                evidence = evidence_pipeline.evaluate(query,conn,dense,batches,book,activity_places=places, **preview_options)
             except (SemanticUnavailable, SemanticBusy):
                 # Keep the already fused source cards without attaching any audit claims.
                 unavailable = True

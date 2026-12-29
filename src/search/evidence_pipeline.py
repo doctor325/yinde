@@ -670,7 +670,7 @@ def quoted_context_candidates(conn, query, channels, book=None, limit=1):
     return selected
 
 
-def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()):
+def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=(),on_grounded=None):
     started=time.perf_counter()
     activity_plan = _activity_plan(zh.to_simplified(query))
     activity = activity_plan['activity_question'] if activity_plan else {}
@@ -680,6 +680,8 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
     _,relation_ranked=R.rank(dense,subject,p)
     literal=S.fused([],batches,limit=60)
     fallback,grounding=grounded_fallback(conn,p,subject,book)
+    if on_grounded is not None:
+        on_grounded(fallback[:CHANNEL_LIMIT])
     from search.biography_lookup import resolved
     identity=[]
     biography=[]
