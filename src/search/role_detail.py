@@ -176,6 +176,100 @@ def locate(frame, source, heading):
                                '理由与建议': (m.end(), m.end()+quote.end())}
 
 
+def biography_anchor(sources, c, name, short, before):
+    """Require a unique original heading. Across sections require a local retrospective."""
+    _, blocks = sources.page(c['page_id'])
+    first = c['parts'][0]['block_index']
+    titles = [(i, zh.to_simplified(b['text'].strip())) for i, b in enumerate(blocks[:first])
+              if b['kind'] == 'heading']
+    candidates = [i for i, title in titles if title.endswith(short)]
+    if len(candidates) != 1:
+        return
+    i = candidates[0]
+    title = blocks[i]['text']
+    if zh.to_simplified(title.strip()) != name:
+        return
+    topic_ref = None
+    if i != titles[-1][0]:
+        # Earlier biographies on the same page alone do not identify the patient.
+        topic = re.search(rf'(?:^|[，。；])((?:称|论|言){short}为人|{short}传曰)', before[-140:])
+        if not topic or '\n' in before[-140:][topic.end():]:
+            return
+        offset = max(0, len(before)-140)
+        topic_ref = source_ref(c, offset+topic.start(1), offset+topic.end(1))
+    window = dict(c, text_orig=title, parts=[dict(block_index=i, start=0, end=len(title))])
+    refs = {'受击者全名（篇题）': source_ref(window, 0, len(title))}
+    if topic_ref:
+        refs['本段所论人物'] = topic_ref
+    return refs
+
+
+def linked_strike(frame, c, sources):
+    """Resolve short names and an immediate object pronoun only within a bounded chain."""
+    text = zh.to_simplified(c['text_orig'])
+    if len(text) != len(c['text_orig']) or frame['actor'] == frame['patient']:
+        return
+    body = event_attachment.narrative(text)
+    # Preserve a boundary after closed direct speech, without matching its content.
+    body = ''.join('。' if ch == ' ' and orig in '」』”' else ch
+                   for ch, orig in zip(body, text))
+    matches = []
+    for reverse in (False, True):
+        actor, target = frame['actor'], frame['patient']
+        if reverse:
+            actor, target = target, actor
+        if actor[-2:] == target[-2:]:
+            continue
+        boundary = r'(?:^|[。！？；\n])\s*'
+        if len(target) == 3 and actor_form(target) != target:
+            short = target[1:]
+            # A one-character actor is allowed only after the full name in
+            # the same uninterrupted clause, never from the question alone.
+            start = rf'(?:[\u3400-\u9fff]{{1,2}}人)?{actor}(?:因|乃|遂)?(?:以|持|用|拔)'
+            if len(actor) in (2, 3) and actor_form(actor) != actor:
+                start += (rf'|(?:尝)?使(?:从者|侍者|左右){actor}负(?P<carried>{IMPLEMENT})而侍，'
+                          rf'{actor[1:]}(?:拔|举|持)(?=(?P=carried))')
+            pattern = (boundary + rf'(?P<event>(?:{start})(?P<tool>{IMPLEMENT})[击撃打]{short})'
+                       r'(?P<result>，(?:不中|未中|不伤|未伤|中其臂))?(?=[，。；]|$)')
+            for m in re.finditer(pattern, body):
+                if re.search('欲|令|未|勿|莫|使人|无|非|不|禁止|遣人|命人', m['event']):
+                    continue
+                refs = biography_anchor(sources, c, target, short, body[:m.start('event')])
+                if refs:
+                    matches.append((reverse, m, refs))
+        short = actor[-2:]
+        subject = rf'(?:{actor}|{short})' if len(actor) >= 3 else actor
+        # Do not skip intervening clauses, e.g. a third person giving orders.
+        chain = (boundary + rf'(?P<event>(?P<subject>{subject})(?:大怒|怒|遂|乃)?，?'
+                 rf'(?P<call>(?:召|引){target}[于於]前)，(?:以|用)(?P<held>{HELD})?'
+                 rf'(?P<tool>{IMPLEMENT}|[\u3400-\u9fff]{{1,4}})[击撃打]之)'
+                 r'(?P<result>，(?:又|亦)?(?:不能害|不能伤|不中|未中|不伤|未伤))?(?=[，。；]|$)')
+        for m in re.finditer(chain, body):
+            if NON_OBJECT.search(m['tool']) or (not m['held'] and not re.fullmatch(IMPLEMENT, m['tool'])):
+                continue
+            refs = {'“之”所指（前置对象）': source_ref(c, *m.span('call'))}
+            if m['subject'] != actor:
+                prior = body[:m.start('event')]
+                at = prior.rfind(actor, max(0, len(prior)-100))
+                if at < 0 or '\n' in prior[at:] or (at and prior[at-1] not in '，。！？；\n'):
+                    continue
+                bridge = re.search(rf'(?:言|告|诉|报|白)[于於]{short}。$', prior)
+                rival = rf'(?:^|[，。；])(?!{actor})[\u3400-\u9fff]{{1,2}}{short}(?:曰|怒|遂|亦|乃|追)'
+                if not bridge or re.search(rival, prior[at:]):
+                    continue
+                refs['行动者全名'] = source_ref(c, at, at+len(actor))
+                refs['前文简称'] = source_ref(c, *bridge.span())
+            matches.append((reverse, m, refs))
+    if len(matches) != 1:
+        return
+    reverse, m, refs = matches[0]
+    refs['行动者与击打对象'] = source_ref(c, *m.span('event'))
+    refs['所用器物'] = source_ref(c, *m.span('tool'))
+    if m['result']:
+        refs['原文所记结果'] = source_ref(c, m.start('result')+1, m.end('result'))
+    return reverse, {label: sources.check(ref) for label, ref in refs.items()}
+
+
 def corroborated_strike(frame, c, sources, anchors):
     text = zh.to_simplified(c['text_orig'])
     if len(text) != len(c['text_orig']):
@@ -236,14 +330,15 @@ def review(query, hits, *, frame=None):
                 tool = zh.to_simplified(refs['所用器物']['quote'])
                 anchors.setdefault((reversed_roles, tool), refs['行动者与击打对象'])
             mark(hit, reversed_roles, refs)
-        if anchors:
-            for hit in pending:
-                try:
+        for hit in pending:
+            try:
+                result = linked_strike(frame, hit['chunk'], sources)
+                if not result and anchors:
                     result = corroborated_strike(frame, hit['chunk'], sources, anchors)
-                except ValueError:
-                    continue
-                if result:
-                    mark(hit, *result)
+            except ValueError:
+                continue
+            if result:
+                mark(hit, *result)
 
 
 def mark(hit, reversed_roles, refs):

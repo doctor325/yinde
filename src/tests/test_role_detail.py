@@ -1,6 +1,7 @@
 import unittest
 
-from search.role_detail import locate, parse, strike_spans
+from search.role_detail import linked_strike, locate, parse, strike_spans
+from search.polity_evidence import Sources
 
 
 class Roles(unittest.TestCase):
@@ -51,6 +52,53 @@ class Roles(unittest.TestCase):
         for before in ('', '辛壬攻戊己。眾與之搏。', '丙丁攻戊己。眾未與之搏。',
                        scene + '明日。', '曰：「' + scene + '」', scene + '\\n'):
             self.assertIsNone(locate(frame, before + action, ''), before)
+
+    def linked(self, question, text, *titles):
+        page = dict(page_id=1, book_id=2, revision_id=3, source_sha256='sha')
+        blocks = [dict(kind='heading', text=t) for t in titles] + [dict(kind='body', text=text)]
+        sources = Sources(None, None, None)
+        sources.pages[1] = page, blocks
+        chunk = dict(page, title='卷一', heading=titles[-1], source_url='', text_orig=text,
+                     parts=[dict(block_index=len(titles), start=0, end=len(text))])
+        return linked_strike(parse(question), chunk, sources)
+
+    def test_biography_alias(self):
+        q = '甲乙拿什么打丙丁戊？'
+        action = '甲乙遂持刀擊丁戊，未中。'
+        refs = self.linked(q, action, '丙丁戊')[1]
+        self.assertEqual(refs['原文所记结果']['quote'], '未中')
+        self.assertIsNone(self.linked(q, action, '丙丁戊', '他人'))
+        self.assertIsNone(self.linked(q, action, '辛丁戊', '丙丁戊'))
+        self.assertIsNone(self.linked(q, '無人' + action, '丙丁戊'))
+        report = '論丁戊為人，素好客。使侍者甲乙負刀而侍，乙拔刀擊丁戊，不中。'
+        self.assertTrue(self.linked(q, report, '丙丁戊', '他人'))
+        for changed in (report.replace('乙拔', '己拔'), report.replace('負刀', '負劍'),
+                        report.replace('論丁戊', '論他人')):
+            self.assertIsNone(self.linked(q, changed, '丙丁戊', '他人'))
+
+    def test_summoned_object(self):
+        q = '甲乙丙用什么打丁戊？'
+        scene = '甲乙丙在城中。眾告於乙丙。乙丙怒，召丁戊於前，以所執木棍擊之，亦不能傷。'
+        reverse, refs = self.linked(q, scene, '列传')
+        self.assertFalse(reverse)
+        self.assertEqual(refs['所用器物']['quote'], '木棍')
+        self.assertEqual(refs['原文所记结果']['quote'], '亦不能傷')
+        self.assertTrue(self.linked('丁戊用什么打甲乙丙？', scene, '列传')[0])
+        for changed in (scene.replace('甲乙丙', '辛乙丙'), scene.replace('召丁戊', '召己庚'),
+                        scene.replace('以所', '己庚以所'), scene.replace('擊之', '未擊之'),
+                        scene.replace('告於乙丙', '告於他人'), '曰：「' + scene + '」'):
+            self.assertIsNone(self.linked(q, changed, '列传'), changed)
+
+    def test_summoned_full_subject_and_rival(self):
+        q = '甲乙丙拿什么打丁戊？'
+        action = '引丁戊於前，以木杖擊之，未中。'
+        refs = self.linked(q, '甲乙丙遂' + action, '他人')[1]
+        self.assertEqual(refs['所用器物']['quote'], '木杖')
+        self.assertNotIn('前文简称', refs)
+        for start in ('甲乙丙在城中。辛乙丙曰可。眾告於乙丙。乙丙怒，',
+                      '甲乙丙命己庚', '甲乙丙欲', '甲乙丙未'):
+            self.assertIsNone(self.linked(q, start + action, '列传'))
+        self.assertIsNone(self.linked(q, '甲乙丙遂' + action.replace('以木杖', '他人以木杖'), '他人'))
 
     def test_courtesy(self):
         q = parse('甲乙的表字叫什么？')
