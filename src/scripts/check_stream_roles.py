@@ -1,4 +1,5 @@
 """One pass through the authenticated local desktop endpoint. No UI automation."""
+import argparse
 from datetime import datetime
 from hashlib import sha256
 from http.cookiejar import CookieJar
@@ -14,7 +15,11 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def main():
-    raw = (ROOT / 'src/docs/stream_role_cases.json').read_bytes()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--cases', choices=('stream_role_cases', 'stream_instrument_holdout'),
+                        default='stream_role_cases')
+    fixture = parser.parse_args().cases
+    raw = (ROOT / 'src/docs' / (fixture + '.json')).read_bytes()
     queries = [case['query'] for case in json.loads(raw)['cases']]
     out = ROOT/'src/data'/datetime.now().strftime('stream-review-%Y%m%d-%H%M%S')
     out.mkdir()
