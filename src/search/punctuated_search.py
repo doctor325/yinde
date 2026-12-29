@@ -396,7 +396,10 @@ def _attested_place_batches(conn, query, book, groups):
                          elapsed_ms=round((time.perf_counter()-started)*1000, 2))]
 
 
-def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestations=(), preload_reranker=False, on_preview=None):
+def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestations=(), preload_reranker=False, on_preview=None,
+        strike_budget=False):
+    if type(strike_budget) is not bool or (strike_budget and mode != 'evidence'):
+        raise ValueError('器物精排实验仅支持证据检索的布尔开关')
     tokens(query)
     if mode not in ('keyword','semantic','hybrid','expanded','relation','evidence'):
         raise ValueError('未知标点版检索方式')
@@ -465,7 +468,7 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
         phase = time.perf_counter()
         hits = raw['hits'] if mode == 'keyword' else fused(dense,batches)
         timings['fusion_ms'] = round((time.perf_counter()-phase)*1000,2)
-        preview_options = {}
+        evidence_options = {'strike_budget': True} if strike_budget else {}
         if mode == 'evidence' and on_preview is not None and raw['book_available']:
             from search import role_detail
             frame = role_detail.parse(query)
@@ -482,7 +485,7 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
                     rows = _strike_preview(query, frame, hits, grounded, dense)
                     timings['preview_review_ms'] = round((time.perf_counter()-start)*1000, 2)
                     preview(rows)
-                preview_options['on_grounded'] = after_grounding
+                evidence_options['on_grounded'] = after_grounding
             else:
                 preview(hits[:5])
         experiment = None
@@ -498,7 +501,7 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
             places = [p['query'] for p in probes if p.get('kind') == 'attested_place_variant']
             from search.semantic_bridge import SemanticUnavailable, SemanticBusy
             try:
-                evidence = evidence_pipeline.evaluate(query,conn,dense,batches,book,activity_places=places, **preview_options)
+                evidence = evidence_pipeline.evaluate(query,conn,dense,batches,book,activity_places=places, **evidence_options)
             except (SemanticUnavailable, SemanticBusy):
                 # Keep the already fused source cards without attaching any audit claims.
                 unavailable = True

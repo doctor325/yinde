@@ -670,7 +670,7 @@ def quoted_context_candidates(conn, query, channels, book=None, limit=1):
     return selected
 
 
-def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=(),on_grounded=None):
+def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=(),on_grounded=None,strike_budget=False):
     started=time.perf_counter()
     activity_plan = _activity_plan(zh.to_simplified(query))
     activity = activity_plan['activity_question'] if activity_plan else {}
@@ -743,6 +743,11 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
     if extra:
         channels = (*channels, ('person_opening', [dict(chunk=c) for c, _ in extra]))
     from search import biography_office, patient_references
+    admitted = hits
+    budget_info = {}
+    if strike_budget:
+        from search.strike_budget import filter_hits
+        hits, budget_info['strike_budget'] = filter_hits(query, admitted)
     biography_pages={}
     candidate_ids=[h['chunk']['chunk_id'] for h in hits]
     for h in hits:
@@ -865,14 +870,14 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
                       score=h['context_relevance_score'], audit_status=h['evidence_audit']['status'],
                       displayed=i<=20) for i,h in enumerate(hits,1)]
     review_hits(conn, frame, hits[:20])
-    return dict(hits=hits[:20],query_plan=p,pipeline=dict(version=VERSION,
+    return dict(hits=hits[:20],query_plan=p,pipeline=dict(version=VERSION, **budget_info,
         candidate_counts=dict(semantic=len(dense),lexical=len(literal),subject=len(subject),context_scored=len(hits)),
         biography_sources=identity,biography_context_scan=biography_scan,
         courtesy_suggestion=biography_detail.suggestion(query, p, extra),
         channel_quota=CHANNEL_LIMIT,grounded_fallback=grounding,
-        backfilled_candidates=sum(min(h['channel_ranks'].values()) > CHANNEL_LIMIT for h in hits),
+        backfilled_candidates=sum(min(h['channel_ranks'].values()) > CHANNEL_LIMIT for h in admitted),
         admission={name:dict(available=len(items),reserved=min(len(items),CHANNEL_LIMIT),
-                            admitted=sum(name in h['channels'] for h in hits)) for name,items in channels},
+                            admitted=sum(name in h['channels'] for h in admitted)) for name,items in channels},
         candidate_diagnostics=diagnostics, source_order=source_order,
         candidate_scan=scan,reranker_ms=model_report['ms'],rerank_query=ranking_query,
         rerank_call_ms=rerank_call_ms,
