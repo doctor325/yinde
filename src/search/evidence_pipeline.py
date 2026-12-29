@@ -670,7 +670,8 @@ def quoted_context_candidates(conn, query, channels, book=None, limit=1):
     return selected
 
 
-def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=(),on_grounded=None,strike_budget=False):
+def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=(),on_grounded=None,
+             strike_budget=False, event_budget=False):
     started=time.perf_counter()
     activity_plan = _activity_plan(zh.to_simplified(query))
     activity = activity_plan['activity_question'] if activity_plan else {}
@@ -745,9 +746,10 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
     from search import biography_office, patient_references
     admitted = hits
     budget_info = {}
-    if strike_budget:
+    if strike_budget or event_budget:
         from search.strike_budget import filter_hits
-        hits, budget_info['strike_budget'] = filter_hits(query, admitted)
+        key = 'event_budget' if event_budget else 'strike_budget'
+        hits, budget_info[key] = filter_hits(query, admitted, event_plan=p if event_budget else None)
     biography_pages={}
     candidate_ids=[h['chunk']['chunk_id'] for h in hits]
     for h in hits:

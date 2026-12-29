@@ -41,7 +41,31 @@ class StrikeBudget(unittest.TestCase):
             hits[0]['channel_ranks'] = {}
             self.assertIs(filter_hits(QUESTION, hits)[0], hits)
 
+    def test_event_protection_is_separate(self):
+        q = '甲乙在白马是怎么杀死丙丁？'
+        hits = pool()
+        def review(query, probes, *, frame):
+            probes[-1]['role_detail'] = dict(reversed=True)
+        with patch.object(role_detail, 'review', side_effect=review):
+            self.assertIs(filter_hits(q, hits)[0], hits)
+            selected, info = filter_hits(q, hits, event_plan={})
+            self.assertEqual(selected, hits[:29] + hits[-1:])
+            self.assertEqual(info['role_ids'], [40])
+
+    def test_death_needs_verified_biography(self):
+        q = '甲乙什么时候去世的？'
+        hits = pool()
+        plan = dict(subject=[dict(text='甲乙')], relation_groups=[dict(kind='death')],
+                    answer_slots=['time'])
+        hits[0]['evidence_audit'] = dict(status='clues_present')
+        hits[0]['biography_detail'] = dict(kind='time')
+        self.assertIs(filter_hits(q, hits, event_plan=plan)[0], hits)
+        self.assertEqual(filter_hits(q, hits, event_plan=dict(plan, constraints=['他人']))[1]['reason'],
+                         'other_question')
+
     def test_opt_in_only_for_evidence(self):
+        with self.assertRaises(ValueError):
+            punctuated_search.run(QUESTION, mode='evidence', strike_budget=True, event_budget=True)
         with self.assertRaises(ValueError):
             punctuated_search.run(QUESTION, mode='keyword', strike_budget=True)
         with self.assertRaises(ValueError):

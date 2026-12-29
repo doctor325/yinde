@@ -397,9 +397,11 @@ def _attested_place_batches(conn, query, book, groups):
 
 
 def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestations=(), preload_reranker=False, on_preview=None,
-        strike_budget=False):
-    if type(strike_budget) is not bool or (strike_budget and mode != 'evidence'):
-        raise ValueError('器物精排实验仅支持证据检索的布尔开关')
+        strike_budget=False, event_budget=False):
+    if (type(strike_budget) is not bool or type(event_budget) is not bool
+            or (strike_budget and event_budget)
+            or ((strike_budget or event_budget) and mode != 'evidence')):
+        raise ValueError('精排实验仅支持证据检索，请只启用一个布尔开关')
     tokens(query)
     if mode not in ('keyword','semantic','hybrid','expanded','relation','evidence'):
         raise ValueError('未知标点版检索方式')
@@ -469,6 +471,8 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
         hits = raw['hits'] if mode == 'keyword' else fused(dense,batches)
         timings['fusion_ms'] = round((time.perf_counter()-phase)*1000,2)
         evidence_options = {'strike_budget': True} if strike_budget else {}
+        if event_budget:
+            evidence_options['event_budget'] = True
         if mode == 'evidence' and on_preview is not None and raw['book_available']:
             from search import role_detail
             frame = role_detail.parse(query)
