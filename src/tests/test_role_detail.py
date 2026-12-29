@@ -26,6 +26,32 @@ class Roles(unittest.TestCase):
         self.assertIsNone(strike_spans(frame, short, '他人', abbreviated=True))
         self.assertTrue(strike_spans(frame, short, '丁戊', abbreviated=True))
 
+    def test_held_object_and_rank(self):
+        frame = parse('甲乙用什么打丙丁？')
+        for text, tool in [('翌日校尉甲乙以其所持銅鏡擊丙丁。', '銅鏡'),
+                           ('侍中甲乙用所攜竹簡而打丙丁。', '竹簡'),
+                           ('是時衛士甲乙持刀撃丙丁。', '刀')]:
+            reverse, refs = locate(frame, text, '')
+            self.assertFalse(reverse)
+            self.assertEqual(text[slice(*refs['所用器物'])], tool)
+        for text in ('甲乙以所持銅鏡欲擊丙丁。', '甲乙以所持詔令擊丙丁。',
+                     '校尉令甲乙以所持銅鏡擊丙丁。', '甲乙以其所持銅鏡未擊丙丁。',
+                     '曰：「甲乙以所持銅鏡擊丙丁。」'):
+            self.assertIsNone(locate(frame, text, ''), text)
+
+    def test_ambiguous_verb_needs_local_fight(self):
+        frame = parse('甲乙拿什么打丙丁？')
+        scene = '丙丁攻戊己。眾與之搏。'
+        action = '侍衛甲乙以所執金盞提丙丁也。'
+        text = scene + action
+        reverse, refs = locate(frame, text, '')
+        self.assertFalse(reverse)
+        self.assertEqual(text[slice(*refs['交手语境（提作投击解）'])], scene)
+        self.assertTrue(locate(parse('丙丁拿什么打甲乙？'), text, '')[0])
+        for before in ('', '辛壬攻戊己。眾與之搏。', '丙丁攻戊己。眾未與之搏。',
+                       scene + '明日。', '曰：「' + scene + '」', scene + '\\n'):
+            self.assertIsNone(locate(frame, before + action, ''), before)
+
     def test_courtesy(self):
         q = parse('甲乙的表字叫什么？')
         self.assertTrue(locate(q, '甲乙，字仲文。', '甲乙'))

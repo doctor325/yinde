@@ -39,6 +39,42 @@ def actor_form(name):
 IMPLEMENT = r'(?:象笏|玉笏|笏|匕首|铁杖|木杖|杖|铁锤|锤|剑|刀|戟|矛|鞭|棒|槊|斧|石)'
 
 
+# A possession phrase can license an otherwise unknown short object.
+# Bare nouns still require a known implement; do not treat troops or orders
+# as hand-held items just because they follow 以.
+STRIKE_LEAD = (r'(?:是时|时|当时|其时|俄而|既而|遂即|翌日|明日)?'
+               r'(?:侍医|太医|侍中|侍郎|侍卫|校尉|都尉|将军|卫士|左卫将军|右卫将军)?')
+HELD = r'(?:其)?所(?:持|执|携|佩|奉|操|握)'
+NON_OBJECT = re.compile(r'[之而以其所不未毋勿欲令命诏使为被者众军兵卒骑将士人部策计法谋议言请可能须当乃遂曰尝无弗莫拒止禁拟敢]|'
+                        r'非|意图|准备|试图|几乎|无|难')
+
+
+def struggle_context(body, start, target):
+    """For polysemous 提 require the named opponent and immediate fighting."""
+    # Do not infer a fight across a quote, paragraph or remote episode.
+    scene = re.compile(rf'(?:^|[，。！？；])(?:以故|于是|故|会)?(?P<context>{target}(?:乃|遂)?(?:逐|追|攻|刺|袭|搏|[击撃])'
+                       r'[^。！？；\s]{1,20}。[^。！？；\s]{0,30}'
+                       r'(?:共搏之|与之搏|格斗|相搏|交兵|力战)。)\Z')
+    m = scene.search(body, max(0, start-80), start)
+    if m and not re.search('未|不|欲|罢|止|已毕|弗|勿|莫|非|无意', m['context']):
+        return m.span('context')
+
+
+def held_strikes(body, actor, target):
+    pattern = (rf'(?:^|[。！？；\n])\s*(?P<lead>{STRIKE_LEAD})(?P<event>{actor}(?:以|用){HELD}'
+               rf'(?P<tool>[\u3400-\u9fff]{{1,4}}?)(?:而)?(?P<verb>[击撃打提]){target}(?:也)?)(?=[，。；！？]|$)')
+    for m in re.finditer(pattern, body):
+        if NON_OBJECT.search(m['tool']) or actor in m['tool'] or target in m['tool']:
+            continue
+        spans = {'行动者与击打对象': m.span('event'), '所用器物': m.span('tool')}
+        if m['verb'] == '提':
+            context = struggle_context(body, m.start('lead'), target)
+            if not context:
+                continue
+            spans['交手语境（提作投击解）'] = context
+        yield spans
+
+
 def strike_spans(frame, body, head, *, abbreviated=False):
     if frame['actor'] == frame['patient']:
         return
@@ -51,14 +87,16 @@ def strike_spans(frame, body, head, *, abbreviated=False):
             if head != target or len(actor) != 3 or actor_form(actor) == actor:
                 continue
             actor, target = actor[1:], actor_form(target)
+        else:
+            matches.extend((reverse, spans) for spans in held_strikes(body, actor, target))
         # A retrospective list can mention a different implement in the
         # preceding clause. Never take that earlier object as the weapon.
         lead = r'(?:，?但记其?(?:倒)?用[\u3400-\u9fff]{1,6}以?(?:追|退|拒|破)[\u3400-\u9fff]{1,5}，)?'
         direct = lead + r'(?:以|执|持|用)'
         seize = r'(?:知不可[^，。；\s]{1,6}，)?(?:遽|遂|乃)?夺(?:其|[\u3400-\u9fff]{2,3}?)??'
         for prefix, link in ((direct, r'(?:而|，遂)?'), (seize, r'，(?:挺而|遂|乃|因|即)')):
-            pattern = (rf'(?:^|[。！？；\n])\s*(?P<event>{actor}{prefix}'
-                       rf'(?P<tool>{IMPLEMENT}){link}(?:击|打){target})(?=[，。；！？]|$)')
+            pattern = (rf'(?:^|[。！？；\n])\s*{STRIKE_LEAD}(?P<event>{actor}{prefix}'
+                       rf'(?P<tool>{IMPLEMENT}){link}[击撃打]{target})(?=[，。；！？]|$)')
             for m in re.finditer(pattern, body):
                 if re.search('未|欲|将|勿|莫|令|使|不敢|不得|不能', m['event']):
                     continue
