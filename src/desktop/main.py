@@ -32,6 +32,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--smoke-test", action="store_true", help="运行真实窗口自动验收后退出")
     parser.add_argument("--check-search", help="从真实窗口的搜索框提交一条问题后退出")
+    parser.add_argument("--expected-instrument", help="在指定结果卡点开所用器物并核对原文，再返回搜索")
     parser.add_argument("--expected-chunk", type=int, help="要求在前五条中显示的片段 ID")
     parser.add_argument("--require-semantic", action="store_true", help="验收必须包含实际可用的语义索引")
     parser.add_argument("--require-punctuated", action="store_true", help="验收必须包含本机标点本阅读")
@@ -41,6 +42,8 @@ def main(argv=None):
         if args.check_search is not None or args.require_semantic or args.require_punctuated or args.smoke_test:
             parser.error("--check-spelling 需单独使用")
         args.smoke_test = True
+    if args.expected_instrument is not None and (not args.expected_instrument.strip() or args.check_search is None):
+        parser.error("--expected-instrument 需提供器物名并与 --check-search 一起使用")
     if (args.check_search is None) != (args.expected_chunk is None):
         parser.error("--check-search 和 --expected-chunk 需要一起指定")
     if args.check_search is not None:
@@ -143,7 +146,7 @@ def main(argv=None):
                               changed:box().textContent.includes('懋功'),search_ms};
                     })().catch(error=>({error:String(error)}))"""
                 elif args.check_search is not None:
-                    script = r"""(async ([query, expected]) => {
+                    script = r"""(async ([query, expected, instrument]) => {
                       const until = async (ready) => {
                         const deadline = Date.now() + 90000;
                         while (!ready()) {
@@ -156,6 +159,7 @@ def main(argv=None):
                       const box = () => document.querySelector('#punctuatedSearchResult');
                       await until(() => form());
                       document.querySelector('#punctuatedSearchQuery').value = query;
+                      const start = performance.now();
                       form().requestSubmit();
                       await until(() => box()?.getAttribute('aria-busy') === 'false');
                       const cards = [...box().querySelectorAll('.punctuated-search-hit')];
@@ -168,6 +172,28 @@ def main(argv=None):
                         expected_in_top_five: rank > 0 && rank <= 5,
                         evidence_search: Boolean(box().querySelector('.evidence-pipeline-note')),
                         status: cards.length ? 'results' : box().textContent.trim()};
+                      if (instrument) {
+                        result.search_ms = Math.round(performance.now() - start);
+                        const card = cards[rank - 1];
+                        const label = [...(card?.querySelectorAll('.polity-evidence dt') || [])]
+                          .find(dt => dt.textContent === '所用器物');
+                        const link = label?.nextElementSibling?.querySelector('a');
+                        if (!link || label.closest('section').querySelector('strong')?.textContent !== '原文中的作答线索')
+                          return {...result, instrument_error: '未见正向器物旁证'};
+                        const original = location.hash;
+                        const mark = () => document.querySelector('.punctuated-body .punctuated-match');
+                        const back = () => document.querySelector('#readerBack:not([hidden])');
+                        link.click();
+                        await until(() => mark() && back());
+                        result.highlight = mark().textContent;
+                        const simplify = value => window.YindeEngine?.dualText?.simplify(value)?.text || value;
+                        result.instrument_match = simplify(result.highlight) === simplify(instrument);
+                        back().click();
+                        await until(() => box()?.querySelector('.punctuated-search-hit'));
+                        result.returned = location.hash === original &&
+                          document.querySelector('#punctuatedSearchQuery')?.value === query;
+                        return result;
+                      }
                       const evidence = cards[rank - 1]?.querySelector('.polity-evidence[data-status="supported"]');
                       if (evidence) {
                         const citations = [...evidence.querySelectorAll('dt')].map(label => ({
@@ -185,7 +211,7 @@ def main(argv=None):
                         }
                       }
                       return result;
-                    })(""" + json.dumps([args.check_search, args.expected_chunk]) + ").catch(error => ({error: String(error)}))"
+                    })(""" + json.dumps([args.check_search, args.expected_chunk, args.expected_instrument]) + ").catch(error => ({error: String(error)}))"
                 else:
                     script = """(async () => {
                   const until = async (predicate, timeout = 30000) => {
@@ -335,6 +361,8 @@ def main(argv=None):
                         required.add('punctuated_evidence_pipeline')
                 if args.check_search is not None:
                     required = {"expected_in_top_five", "evidence_search"}
+                    if args.expected_instrument:
+                        required.update({"instrument_match", "returned"})
                 if args.check_spelling:
                     required = {"preview", "suggested", "located", "returned", "changed"}
                 if (not isinstance(smoke["checks"], dict) or not required.issubset(smoke["checks"])
