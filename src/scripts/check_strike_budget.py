@@ -99,14 +99,99 @@ def live():
                                role['citations']['原文所记结果']['quote']) for cid, role in cards(mode).items()])
 
 
+def holdout():
+    """Collect each complete pool once. Flag changed pools for separate paired scoring."""
+    from datetime import datetime
+    from time import perf_counter
+    from unittest.mock import patch
+    from scripts.pipeline import config
+    from search import person_recall
+
+    fixture = json.loads((SRC / 'docs/strike_budget_holdout.json').read_text(encoding='utf8'))
+    out = SRC / 'data' / datetime.now().strftime('strike-holdout-%Y%m%d-%H%M%S')
+    out.mkdir()
+    print(out.name, flush=True)
+    attach = person_recall.attach
+    with closing(sqlite3.connect(config.DB_PATH.as_uri() + '?mode=ro', uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        for i, case in enumerate(fixture['cases'], 1):
+            query = case['query']
+            pool = []
+
+            def capture(hits, extra, limit):
+                attach(hits, extra, limit)
+                pool.extend(dict(chunk=h['chunk'], channel_ranks=dict(h['channel_ranks'])) for h in hits)
+
+            with patch.object(person_recall, 'attach', capture):
+                full = punctuated_search.run(query, mode='evidence', cur=db.cursor())
+            if not pool or [h['chunk']['chunk_id'] for h in pool] != full['audited_candidate_ids']:
+                raise ValueError('Incomplete candidate capture')
+            start = perf_counter()
+            kept = select(query, pool)
+            elapsed = round((perf_counter() - start) * 1000, 2)
+            ref = fixture['reference']
+            ranks = [d['final_rank'] for d in full['evidence_pipeline']['candidate_diagnostics']
+                     if d['chunk_id'] == ref['chunk_id']]
+            for h in pool:
+                c = h['chunk']
+                if c['chunk_id'] == ref['chunk_id'] and (
+                        c['revision_id'] != ref['revision_id'] or c['title'] != ref['title']
+                        or ref['quote'] not in c['text_orig']):
+                    raise ValueError('Reference changed')
+            cards = [(h['chunk']['chunk_id'], h['role_detail']['reversed']) for h in full['hits']
+                     if h.get('role_detail')]
+            marked = [h['chunk']['chunk_id'] for h in full['hits']
+                      if h['evidence_audit']['status'] == 'clues_present']
+            report = dict(full=full, kept=kept, selection_ms=elapsed)
+            (out / f'{i}.json').write_text(json.dumps(report, ensure_ascii=False), encoding='utf8')
+            print(query, len(pool), len(kept), 'selector_ms', elapsed, 'ref_rank', ranks,
+                  'cards', cards, 'marked', marked, 'total_ms', full['elapsed_ms'],
+                  'rerank_ms', full['evidence_pipeline']['reranker_ms'], flush=True)
+            if kept != full['audited_candidate_ids']:
+                raise RuntimeError('Pool changed: paired FP32 verification required before deployment')
+
+
+def short_pair():
+    """Unseen phrasing, known event. Compare citations as well as leading ranks."""
+    from datetime import datetime
+    from semantic_worker import STATE
+    from search.semantic_reranker import Reranker
+    from scripts.pipeline import config
+    from scripts.check_reranker_budget_live import compare
+
+    reference = json.loads((SRC / 'docs/stream_instrument_holdout.json').read_text(
+        encoding='utf8'))['cases'][0]['references'][0]
+    out = SRC / 'data' / datetime.now().strftime('strike-short-%Y%m%d-%H%M%S')
+    out.mkdir()
+    print(out.name, flush=True)
+    model = Reranker(STATE)
+    model.score('热身', ['计时'] * 4)
+    with closing(sqlite3.connect(config.DB_PATH.as_uri() + '?mode=ro', uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        for i, query in enumerate(('夏无且用什么打荆轲？', '荆轲用什么打夏无且？')):
+            order = ('full', 'reduced') if i == 0 else ('reduced', 'full')
+            results = compare(dict(query=query, quote=reference[3]), db.cursor(), model, order,
+                              out / f'{i+1}.json', selector=select)
+            cards = {}
+            for mode in order:
+                hits = results[mode]['hits']
+                cards[mode] = {h['chunk']['chunk_id']: h['role_detail'] for h in hits if h.get('role_detail')}
+                target = cards[mode].get(reference[0])
+                print(mode, 'visible_rank', next((j for j,h in enumerate(hits, 1)
+                      if h['chunk']['chunk_id'] == reference[0]), None), 'direction_ok',
+                      target is not None and target['reversed'] == bool(i), flush=True)
+            print('identical_cards', cards['full'] == cards['reduced'], flush=True)
+
+
 if __name__ == '__main__':
-    if sys.argv[1:] == ['--live']:
+    commands = {'--live': live, '--holdout': holdout, '--short-pair': short_pair}
+    if len(sys.argv) == 2 and sys.argv[1] in commands:
         from search.semantic_bridge import worker
         try:
-            live()
+            commands[sys.argv[1]]()
         finally:
             worker.close()
     elif not sys.argv[1:]:
         replay()
     else:
-        raise SystemExit('Expected --live or no arguments')
+        raise SystemExit('Expected --live, --holdout, --short-pair or no arguments')
