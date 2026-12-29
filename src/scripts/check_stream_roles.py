@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--cases', choices=('stream_role_cases', 'stream_instrument_holdout'),
+    parser.add_argument('--cases', choices=('stream_role_cases', 'stream_instrument_holdout',
+                                            'stream_instrument_transfer'),
                         default='stream_role_cases')
     fixture = parser.parse_args().cases
     raw = (ROOT / 'src/docs' / (fixture + '.json')).read_bytes()
