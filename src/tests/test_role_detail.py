@@ -100,6 +100,30 @@ class Roles(unittest.TestCase):
             self.assertIsNone(self.linked(q, start + action, '列传'))
         self.assertIsNone(self.linked(q, '甲乙丙遂' + action.replace('以木杖', '他人以木杖'), '他人'))
 
+    def test_dispute_omitted_subject(self):
+        q = '甲乙用什么打丙丁戊？'
+        text = '己巳，太守甲乙與侍郎丙丁戊相爭，遂持杖擊丁戊流血。'
+        reverse, refs = self.linked(q, text, '本纪')
+        self.assertFalse(reverse)
+        self.assertEqual(refs['争执双方']['quote'], '太守甲乙與侍郎丙丁戊相爭')
+        self.assertEqual(refs['后句受击对象']['quote'], '丁戊')
+        self.assertEqual(refs['原文所记结果']['quote'], '流血')
+        self.assertTrue(self.linked('丙丁戊用什么打甲乙？', text, '本纪')[0])
+        full = '甲乙與丙丁戊爭執，以刀擊丙丁戊，未中。'
+        self.assertEqual(self.linked(q, full, '本纪')[1]['原文所记结果']['quote'], '未中')
+
+    def test_dispute_ambiguous_roles(self):
+        q = '甲乙用什么打丙丁戊？'
+        text = '甲乙與丙丁戊爭論，以刀擊丁戊。'
+        for prefix in ('己庚', '欲', '未', '不曾', '令他人', '眾皆', '復與己庚爭，'):
+            self.assertIsNone(self.linked(q, text.replace('以刀', prefix+'以刀'), '本纪'))
+        for changed in ('曰：「'+text+'」', text.replace('擊丁戊', '擊之'),
+                        text.replace('爭論', '同行'), text.replace('，', '。'),
+                        text.replace('丁戊。', '己庚。'), text+text):
+            self.assertIsNone(self.linked(q, changed, '本纪'))
+        self.assertIsNone(self.linked('甲丁戊用什么打丙丁戊？',
+                                      text.replace('甲乙', '甲丁戊'), '本纪'))
+
     def test_courtesy(self):
         q = parse('甲乙的表字叫什么？')
         self.assertTrue(locate(q, '甲乙，字仲文。', '甲乙'))

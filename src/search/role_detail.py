@@ -204,6 +204,22 @@ def biography_anchor(sources, c, name, short, before):
     return refs
 
 
+def dispute_strikes(body, actor, target):
+    """An omitted subject needs two explicit participants and a repeated object."""
+    from search.annal_events import DATE_UNIT, OFFICE
+
+    # Only accept a shortened patient with a distinctive two-character name.
+    # A group acting together, or an unbound 之, does not determine direction.
+    patient = actor_form(target) if len(target) == 3 and not actor.endswith(target[1:]) else target
+    title = rf'(?:{OFFICE}|[左右]?(?:赞善|谏议|中散|光禄)?大夫|品官|侍中|侍郎|校尉|将军|太守|刺史)?'
+    pattern = (rf'(?:^|[。！？；\n])\s*(?:{DATE_UNIT}，?){{0,4}}'
+               rf'(?P<event>(?P<parties>{title}{actor}与{title}{target}(?:争忿|争执|相争|争斗|争竞|争论|相斗))，'
+               rf'(?:乃|遂|因)?(?:以|持|用)(?P<tool>{IMPLEMENT})[击撃打](?P<patient>{patient}))'
+               r'(?P<result>，?(?:流血|出血|受伤|不中|未中|不伤|未伤))?(?=[，。；！？]|$)')
+    for match in re.finditer(pattern, body):
+        yield match
+
+
 def linked_strike(frame, c, sources):
     """Resolve short names and an immediate object pronoun only within a bounded chain."""
     text = zh.to_simplified(c['text_orig'])
@@ -220,6 +236,10 @@ def linked_strike(frame, c, sources):
             actor, target = target, actor
         if actor[-2:] == target[-2:]:
             continue
+        for m in dispute_strikes(body, actor, target):
+            refs = {'争执双方': source_ref(c, *m.span('parties')),
+                    '后句受击对象': source_ref(c, *m.span('patient'))}
+            matches.append((reverse, m, refs))
         boundary = r'(?:^|[。！？；\n])\s*'
         if len(target) == 3 and actor_form(target) != target:
             short = target[1:]
@@ -266,7 +286,8 @@ def linked_strike(frame, c, sources):
     refs['行动者与击打对象'] = source_ref(c, *m.span('event'))
     refs['所用器物'] = source_ref(c, *m.span('tool'))
     if m['result']:
-        refs['原文所记结果'] = source_ref(c, m.start('result')+1, m.end('result'))
+        start = m.start('result') + int(m['result'].startswith('，'))
+        refs['原文所记结果'] = source_ref(c, start, m.end('result'))
     return reverse, {label: sources.check(ref) for label, ref in refs.items()}
 
 

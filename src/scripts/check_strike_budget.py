@@ -151,40 +151,62 @@ def holdout():
                 raise RuntimeError('Pool changed: paired FP32 verification required before deployment')
 
 
-def short_pair():
-    """Unseen phrasing, known event. Compare citations as well as leading ranks."""
+def paired_cases(*, dispute=False):
+    """Compare both directions after role changes, with no tuning of the selector."""
     from datetime import datetime
     from semantic_worker import STATE
     from search.semantic_reranker import Reranker
     from scripts.pipeline import config
     from scripts.check_reranker_budget_live import compare
 
-    reference = json.loads((SRC / 'docs/stream_instrument_holdout.json').read_text(
-        encoding='utf8'))['cases'][0]['references'][0]
-    out = SRC / 'data' / datetime.now().strftime('strike-short-%Y%m%d-%H%M%S')
+    if dispute:
+        fixture = json.loads((SRC / 'docs/strike_budget_holdout.json').read_text(encoding='utf8'))
+        ref = fixture['reference']
+        cid, quote = ref['chunk_id'], ref['quote']
+        cases = [(case['query'], case['reverse']) for case in fixture['cases']]
+    else:
+        cid, _, _, quote = json.loads((SRC / 'docs/stream_instrument_holdout.json').read_text(
+            encoding='utf8'))['cases'][0]['references'][0]
+        cases = [('夏无且用什么打荆轲？', False), ('荆轲用什么打夏无且？', True)]
+    prefix = 'strike-dispute' if dispute else 'strike-short'
+    out = SRC / 'data' / datetime.now().strftime(prefix + '-%Y%m%d-%H%M%S')
     out.mkdir()
     print(out.name, flush=True)
     model = Reranker(STATE)
     model.score('热身', ['计时'] * 4)
     with closing(sqlite3.connect(config.DB_PATH.as_uri() + '?mode=ro', uri=True)) as db:
         db.row_factory = sqlite3.Row
-        for i, query in enumerate(('夏无且用什么打荆轲？', '荆轲用什么打夏无且？')):
+        for i, (query, reverse) in enumerate(cases):
             order = ('full', 'reduced') if i == 0 else ('reduced', 'full')
-            results = compare(dict(query=query, quote=reference[3]), db.cursor(), model, order,
+            results = compare(dict(query=query, quote=quote), db.cursor(), model, order,
                               out / f'{i+1}.json', selector=select)
             cards = {}
             for mode in order:
                 hits = results[mode]['hits']
                 cards[mode] = {h['chunk']['chunk_id']: h['role_detail'] for h in hits if h.get('role_detail')}
-                target = cards[mode].get(reference[0])
+                target = cards[mode].get(cid)
                 print(mode, 'visible_rank', next((j for j,h in enumerate(hits, 1)
-                      if h['chunk']['chunk_id'] == reference[0]), None), 'direction_ok',
-                      target is not None and target['reversed'] == bool(i), flush=True)
+                      if h['chunk']['chunk_id'] == cid), None), 'direction_ok',
+                      target is not None and target['reversed'] == reverse, flush=True)
+                if dispute:
+                    if not target or target['reversed'] != reverse:
+                        raise ValueError('Incorrect or missing role attribution')
+                    if cid not in [h['chunk']['chunk_id'] for h in hits[:5]]:
+                        raise ValueError('Evidence outside first five')
+                    refs = target['citations']
+                    if refs['所用器物']['quote'] != '笏' or refs['原文所记结果']['quote'] != '流血':
+                        raise ValueError('Missing instrument or outcome')
+                    if reverse and any(h['evidence_audit']['status'] == 'clues_present' for h in hits):
+                        raise ValueError('Unexpected reverse confirmation')
+                    print(mode, {k: v['quote'] for k, v in refs.items()})
             print('identical_cards', cards['full'] == cards['reduced'], flush=True)
+            if dispute and cards['full'] != cards['reduced']:
+                raise ValueError('Role citations changed during pruning')
 
 
 if __name__ == '__main__':
-    commands = {'--live': live, '--holdout': holdout, '--short-pair': short_pair}
+    commands = {'--live': live, '--holdout': holdout, '--short-pair': paired_cases,
+                '--dispute-pair': lambda: paired_cases(dispute=True)}
     if len(sys.argv) == 2 and sys.argv[1] in commands:
         from search.semantic_bridge import worker
         try:
@@ -194,4 +216,4 @@ if __name__ == '__main__':
     elif not sys.argv[1:]:
         replay()
     else:
-        raise SystemExit('Expected --live, --holdout, --short-pair or no arguments')
+        raise SystemExit('Expected --live, --holdout, --short-pair, --dispute-pair or no arguments')
