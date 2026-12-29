@@ -18,6 +18,36 @@ def chunk(text,cid=1,**kw):
 
 
 class Evidence(unittest.TestCase):
+    def test_role_order_preserves_tiers_and_counterevidence(self):
+        from search import role_detail
+
+        def check(index, *, reverse=False, prior=None, barrier=False, preserve=False):
+            hits = [dict(chunk=chunk('原文', cid=i), evidence_audit=dict(status='insufficient'),
+                         context_relevance_score=10-i) for i in range(1, 7)]
+            if prior:
+                hits[0].update(prior)
+
+            def review(query, cards, *, frame):
+                cards[index].update(role_detail=dict(reversed=reverse, citations={'依据': {}}))
+                cards[index]['evidence_audit']['status'] = 'insufficient' if reverse else 'clues_present'
+
+            with patch.object(role_detail, 'review', side_effect=review):
+                decision = E._review_role_order('问句', {'kind': 'office'}, hits,
+                                                lambda h: barrier and h['chunk']['chunk_id'] == 1,
+                                                preserve_order=preserve)
+            self.assertEqual([h['context_relevance_score'] for h in hits],
+                             [10-h['chunk']['chunk_id'] for h in hits])
+            return decision, [h['chunk']['chunk_id'] for h in hits]
+
+        decision, order = check(2)
+        self.assertEqual(order, [3, 1, 2, 4, 5, 6])
+        self.assertEqual(decision['previous_rank'], 3)
+        for result in (check(5), check(2, reverse=True), check(2, barrier=True), check(2, preserve=True),
+                       check(2, prior=dict(role_detail=dict(reversed=True))),
+                       check(2, prior=dict(evidence_audit=dict(status='clues_present'))),
+                       check(2, prior=dict(family_context=True))):
+            self.assertEqual(result, (None, [1, 2, 3, 4, 5, 6]))
+
     def test_siege_promotes_only_the_scoped_rulers_actual_action(self):
         db = sqlite3.connect(':memory:')
         self.addCleanup(db.close)

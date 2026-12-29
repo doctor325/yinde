@@ -469,6 +469,47 @@ def _quoted_reference(phrase, text):
     return references == total
 
 
+def _result_priority(h):
+    return (
+        'reading_support' not in h,
+        'quoted_context' not in h['channels'],
+        'named_chapter' not in h['channels'],
+        'campaign_outcome' not in h['channels'],
+        {'supported': 0, 'different_roles': 1}.get(h.get('advice_evidence', {}).get('status'), 2),
+        h['evidence_audit']['status'] != 'clues_present',
+        'named_patient' not in h,
+        'name_overlap' in h or 'family_context' in h,
+    )
+
+
+def _review_role_order(query, role, hits, priority, *, preserve_order=False):
+    """Review displayed cards, then promote at most one grounded answer within the first five."""
+    from search import role_detail
+
+    # Review can change audit status. Compare tiers as they were at model sort time.
+    first = hits[:5]
+    tiers = [priority(h) for h in first]
+    role_detail.review(query, hits[:20], frame=role)
+    if preserve_order:
+        return None
+    for index, hit in enumerate(first):
+        if (tiers[index] != tiers[0] or hit.get('polity_evidence') or hit.get('advice_evidence')
+                or 'name_overlap' in hit or 'family_context' in hit):
+            break
+        detail = hit.get('role_detail')
+        if detail:
+            # Never pass a contrary source or promote one as a positive answer.
+            if (index and detail.get('reversed') is False and detail.get('citations')
+                    and hit['evidence_audit']['status'] == 'clues_present'):
+                hits.insert(0, hits.pop(index))
+                return dict(kind=role['kind'], chunk_id=hit['chunk']['chunk_id'],
+                            previous_rank=index + 1, previous_first=first[0]['chunk']['chunk_id'])
+            break
+        if hit['evidence_audit']['status'] != 'insufficient':
+            break
+    return None
+
+
 def _order_by_source(query, plan, hits, priority):
     """Swap the first two only when clear reference wording obscures nearby narrative."""
     if (len(hits) < 2 or not plan['unsupported'] or plan['answer_slots']
@@ -745,11 +786,11 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
         channels = (*channels, ('person_opening', [dict(chunk=c) for c, _ in extra]))
     from search import biography_office, patient_references
     admitted = hits
-    budget_info = {}
+    pipeline_details = {}
     if strike_budget or event_budget:
         from search.strike_budget import filter_hits
         key = 'event_budget' if event_budget else 'strike_budget'
-        hits, budget_info[key] = filter_hits(query, admitted, event_plan=p if event_budget else None)
+        hits, pipeline_details[key] = filter_hits(query, admitted, event_plan=p if event_budget else None)
     biography_pages={}
     candidate_ids=[h['chunk']['chunk_id'] for h in hits]
     for h in hits:
@@ -842,20 +883,8 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
         if family := person_recall.family_context(hit, p):
             hit['family_context'] = family
 
-    def priority(h):
-        return (
-            'reading_support' not in h,
-            'quoted_context' not in h['channels'],
-            'named_chapter' not in h['channels'],
-            'campaign_outcome' not in h['channels'],
-            {'supported': 0, 'different_roles': 1}.get(h.get('advice_evidence', {}).get('status'), 2),
-            h['evidence_audit']['status'] != 'clues_present',
-            'named_patient' not in h,
-            'name_overlap' in h or 'family_context' in h,
-        )
-
-    hits.sort(key=lambda h:(*priority(h),-h['context_relevance_score'],h['retrieval_rank']))
-    source_order = _order_by_source(query, p, hits, priority)
+    hits.sort(key=lambda h:(*_result_priority(h),-h['context_relevance_score'],h['retrieval_rank']))
+    source_order = _order_by_source(query, p, hits, _result_priority)
     if campaign := p.get('compact_campaign'):
         from search.campaign_evidence import review_hits as review_campaigns
         review_campaigns(conn, hits[:20], campaign)
@@ -866,13 +895,15 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
     if role := role_detail.parse(query):
         if role['kind'] == 'strike':
             p['evidence_question'] = dict(**role, answer_slot='instrument')
-        role_detail.review(query, hits[:20], frame=role)
+        decision = _review_role_order(query, role, hits, _result_priority, preserve_order=source_order is not None)
+        if decision:
+            pipeline_details['role_order'] = decision
     diagnostics=[dict(chunk_id=h['chunk']['chunk_id'], channel_ranks=h['channel_ranks'],
                       model_rank=model_ranks[h['chunk']['chunk_id']],final_rank=i,
                       score=h['context_relevance_score'], audit_status=h['evidence_audit']['status'],
                       displayed=i<=20) for i,h in enumerate(hits,1)]
     review_hits(conn, frame, hits[:20])
-    return dict(hits=hits[:20],query_plan=p,pipeline=dict(version=VERSION, **budget_info,
+    return dict(hits=hits[:20],query_plan=p,pipeline=dict(version=VERSION, **pipeline_details,
         candidate_counts=dict(semantic=len(dense),lexical=len(literal),subject=len(subject),context_scored=len(hits)),
         biography_sources=identity,biography_context_scan=biography_scan,
         courtesy_suggestion=biography_detail.suggestion(query, p, extra),
