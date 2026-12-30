@@ -2,7 +2,7 @@
 import sqlite3
 import time
 
-from search import role_detail
+from search import role_detail, zh
 
 
 GENERAL = frozenset(('semantic', 'lexical', 'relation', 'grounded'))
@@ -64,5 +64,16 @@ def filter_hits(query, hits, *, event_plan=None):
     # Stable ties use the original admission order. Restore that order before scoring.
     rest.sort(key=lambda row: -row[1])
     keep.update(cid for cid, _ in rest[:max(0, budget - len(keep))])
+    # Rescue explicit context after selection. An extra name/place match must
+    # neither displace another candidate nor count as verified role evidence.
+    if event_plan is not None and kind in {'appointment', 'office', 'combat', 'advice'}:
+        terms = {frame[k] for k in ('actor', 'patient', 'recipient', 'helper', 'place') if frame.get(k)}
+        for hit in hits:
+            chunk = hit['chunk']
+            if chunk['chunk_id'] in keep:
+                continue
+            text = zh.to_simplified(chunk.get('heading', '') + '\n' + chunk.get('text_orig', ''))
+            if any(term in text for term in terms):
+                keep.add(chunk['chunk_id'])
     selected = [h for h in hits if h['chunk']['chunk_id'] in keep]
     return finish('reduced' if len(selected) < len(hits) else 'all_protected', selected, roles)

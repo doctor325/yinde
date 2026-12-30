@@ -52,6 +52,20 @@ class StrikeBudget(unittest.TestCase):
             self.assertEqual(selected, hits[:29] + hits[-1:])
             self.assertEqual(info['role_ids'], [40])
 
+    def test_rescue_context_without_promoting_or_displacing(self):
+        hits = pool()
+        hits[30]['chunk']['text_orig'] = '軍於白馬。'
+        hits[32]['chunk']['heading'] = '丙丁'
+        hits[34]['chunk']['text_orig'] = '甲乙入軍。'
+        hits[36]['chunk'].update(heading='甲', text_orig='乙')
+        def review(query, probes, *, frame):
+            probes[-1]['role_detail'] = dict(reversed=True)
+        with patch.object(role_detail, 'review', side_effect=review):
+            selected, info = filter_hits('甲乙在白马是怎么杀死丙丁？', hits, event_plan={})
+        self.assertEqual(selected, hits[:29] + [hits[i] for i in (30, 32, 34, 39)])
+        self.assertEqual(info['role_ids'], [40])
+        self.assertTrue(all('role_detail' not in h for h in selected))
+
     def test_death_needs_verified_biography(self):
         q = '甲乙什么时候去世的？'
         hits = pool()
