@@ -242,6 +242,37 @@ class Search(unittest.TestCase):
         with patch.object(role_detail, 'review', side_effect=opposite):
             self.assertEqual(S._role_preview(query, frame, first, fallback, dense), first)
 
+    def test_parallel_recall_keeps_sqlite_on_caller(self):
+        from contextlib import nullcontext
+        from threading import Event, get_ident
+        from search import evidence_pipeline, semantic_bridge, semantic_candidates
+        caller, started, planned = get_ident(), Event(), Event()
+
+        def semantic(*args, **kwargs):
+            self.assertNotEqual(get_ident(), caller)
+            started.set()
+            self.assertTrue(planned.wait(3))
+            return dict(hits=[])
+
+        def plan(*args, **kwargs):
+            self.assertEqual(get_ident(), caller)
+            self.assertTrue(started.wait(3))
+            planned.set()
+            return dict(search_queries=['甲乙丙'])
+
+        with (patch.object(S, 'connect', side_effect=lambda: nullcontext(self.db)),
+              patch.object(semantic_bridge.worker, 'query', side_effect=semantic) as request,
+              patch.object(semantic_candidates, 'plan_query', side_effect=plan),
+              patch.object(evidence_pipeline, 'evaluate', side_effect=semantic_bridge.SemanticUnavailable),
+              patch('logging.getLogger')):
+            result = S.run('未见此文', book='a', mode='evidence', parallel_recall=True, preload_reranker=True)
+            request.assert_called_once_with('未见此文', book='a', top_k=60, _punctuated=True, _preload=True)
+            self.assertTrue(result['hits'])
+            self.assertTrue(result['evidence_unavailable'])
+            self.assertIn('semantic_wait_ms', result['timings'])
+            S.run('未见此文', book='uncollected', mode='evidence', parallel_recall=True)
+            self.assertEqual(request.call_count, 1)
+
     def test_preload_only_for_evidence_and_keep_sources_on_rerank_failure(self):
         from contextlib import nullcontext
         from search import evidence_pipeline, semantic_bridge

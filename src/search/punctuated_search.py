@@ -1,5 +1,5 @@
 """Search a separate, source-bound punctuated edition; never relabel old hits."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import logging
@@ -398,7 +398,9 @@ def _attested_place_batches(conn, query, book, groups):
 
 
 def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestations=(), preload_reranker=False, on_preview=None,
-        strike_budget=False, event_budget=False):
+        strike_budget=False, event_budget=False, parallel_recall=False):
+    if type(parallel_recall) is not bool or (parallel_recall and mode != 'evidence'):
+        raise ValueError('并行召回实验仅支持证据检索')
     if (type(strike_budget) is not bool or type(event_budget) is not bool
             or (strike_budget and event_budget)
             or ((strike_budget or event_budget) and mode != 'evidence')):
@@ -410,7 +412,7 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
         raise ValueError('语义候选仅提供前20条')
     started = time.perf_counter()
     timings = {}
-    with connect() as conn:
+    with connect() as conn, ExitStack() as stack:
         phase = time.perf_counter()
         from search.biography_lookup import resolved
         identity = resolved(query.split()[0]) if mode == 'keyword' else []
@@ -441,7 +443,21 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
                 batches.append(additional)
                 probes.append(dict(query=location_probe, total=found['total'], sampled=len(additional),
                                    elapsed_ms=round((time.perf_counter()-probe_started)*1000,2)))
+        def semantic_hits():
+            from search.semantic_bridge import worker
+            begin = time.perf_counter()
+            response = worker.query(query, book=book, top_k=60, _punctuated=True,
+                                    _preload=preload_reranker and mode == 'evidence')
+            return response['hits'], round((time.perf_counter()-begin)*1000, 2)
+
+        pending = None
         if mode in ('expanded','relation','evidence') and not raw['total'] and raw['book_available']:
+            # Only the local model request leaves this thread. Both SQLite
+            # connections and the query plan stay on the caller's thread.
+            if parallel_recall:
+                from concurrent.futures import ThreadPoolExecutor
+                pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+                pending = pool.submit(semantic_hits)
             from search.semantic_candidates import plan_query
             # Request-local memoization only: repeated grounding checks share
             # the same read connection, edition and book scope.
@@ -463,11 +479,13 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
                         short_probes[terms[0]] = found
             timings['expanded_lexical_ms'] = round((time.perf_counter()-phase)*1000,2)
         if mode != 'keyword' and raw['book_available']:
-            from search.semantic_bridge import worker
-            phase = time.perf_counter()
-            dense = worker.query(query, book=book, top_k=60, _punctuated=True,
-                                 _preload=preload_reranker and mode == 'evidence')['hits']
-            timings['semantic_ms'] = round((time.perf_counter()-phase)*1000,2)
+            if pending is None:
+                dense, timings['semantic_ms'] = semantic_hits()
+            else:
+                wait = time.perf_counter()
+                dense, timings['semantic_ms'] = pending.result()
+                timings['semantic_wait_ms'] = round((time.perf_counter()-wait)*1000, 2)
+                stack.close()
         phase = time.perf_counter()
         hits = raw['hits'] if mode == 'keyword' else fused(dense,batches)
         timings['fusion_ms'] = round((time.perf_counter()-phase)*1000,2)
