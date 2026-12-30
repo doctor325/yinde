@@ -13,7 +13,7 @@ def main():
  sys.path.insert(0,str(root/'src/data/desktop/deps'))
  from PyInstaller.archive.readers import CArchiveReader
  archive=CArchiveReader(str(exe)).open_embedded_archive('PYZ.pyz')
- names=['search.evidence_pipeline','search.role_detail','search.punctuated_roles','search.punctuated_relevance',
+ names=['search.evidence_pipeline','search.role_detail','search.strike_budget','search.punctuated_roles','search.punctuated_relevance',
         'search.activity_context','search.biography_lookup','search.receipt_evidence',
         'search.reward_recall','search.punctuated_search','search.parallel_person',
         'search.person_references','search.patient_references','search.biography_office',
