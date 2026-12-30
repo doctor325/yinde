@@ -711,7 +711,7 @@ def quoted_context_candidates(conn, query, channels, book=None, limit=1):
     return selected
 
 
-def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=(),on_grounded=None,
+def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=(),on_grounded=None,on_person_opening=None,
              strike_budget=False, event_budget=False):
     started=time.perf_counter()
     activity_plan = _activity_plan(zh.to_simplified(query))
@@ -782,6 +782,8 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
     from search import person_recall
     extra = person_recall.candidates(conn, p, book, subject_hits=subject)
     person_recall.attach(hits, extra, RERANK_REQUEST_LIMIT)
+    if on_person_opening is not None:
+        on_person_opening([h for h in hits if 'person_opening' in h])
     if extra:
         channels = (*channels, ('person_opening', [dict(chunk=c) for c, _ in extra]))
     from search import biography_office, patient_references

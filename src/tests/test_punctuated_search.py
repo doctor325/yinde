@@ -199,6 +199,23 @@ class Search(unittest.TestCase):
             self.assertEqual(evaluate.call_args.args[3],[[literal],[body]])
             self.assertEqual(calls,[('某将破敌军于北城','a'),('某将破敌军于北城','a'),('敌军 北城','a')])
 
+    def test_advice_preview_requires_positive_review(self):
+        from search import role_detail
+        query = '甲乙为何劝丙丁攻打北城？'
+        frame = role_detail.parse(query)
+        first = [dict(chunk=dict(chunk_id=i)) for i in range(5)]
+        bio = [dict(chunk=dict(chunk_id=7), private_score=9)]
+
+        def check(q, candidates, *, frame):
+            candidates[-1]['role_detail'] = dict(reversed=False)
+
+        with patch.object(role_detail, 'review') as review:
+            self.assertEqual(S._role_preview(query, frame, first, bio, []), first)
+            review.side_effect = check
+            rows = S._role_preview(query, frame, first, bio, [])
+            self.assertEqual(rows, [dict(chunk=bio[0]['chunk'], channels=['person_opening']), *first[:4]])
+            self.assertNotIn('role_detail', bio[0])
+
     def test_early_strike_source_only(self):
         from search import role_detail
         from copy import deepcopy
@@ -215,7 +232,7 @@ class Search(unittest.TestCase):
             candidates[5]['evidence_audit']['status'] = 'clues_present'
 
         with patch.object(role_detail, 'review', side_effect=mark):
-            rows = S._strike_preview(query, frame, first, fallback, dense)
+            rows = S._role_preview(query, frame, first, fallback, dense)
         self.assertEqual(rows, [dict(chunk=dict(chunk_id=8), channels=['grounded']), *first[:4]])
         self.assertEqual((first, fallback, dense), original)
 
@@ -223,7 +240,7 @@ class Search(unittest.TestCase):
             candidates[5]['role_detail'] = dict(reversed=True)
 
         with patch.object(role_detail, 'review', side_effect=opposite):
-            self.assertEqual(S._strike_preview(query, frame, first, fallback, dense), first)
+            self.assertEqual(S._role_preview(query, frame, first, fallback, dense), first)
 
     def test_preload_only_for_evidence_and_keep_sources_on_rerank_failure(self):
         from contextlib import nullcontext

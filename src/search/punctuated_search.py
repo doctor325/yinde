@@ -313,14 +313,15 @@ def fused(dense, batches, limit=20):
     return selected
 
 
-def _strike_preview(query, frame, fused_hits, grounded, dense):
+def _role_preview(query, frame, fused_hits, supplement, dense):
     """Surface one source early. Never attach a provisional audit to a result."""
     from search import role_detail
     first = fused_hits[:5]
     # The final scorer receives the original hits, in their original order.
     # Only copy the source payload into a temporary review record.
     unique = {}
-    for group, channel in ((first, None), (grounded, 'grounded'),
+    source = 'person_opening' if frame['kind'] == 'advice' else 'grounded'
+    for group, channel in ((first, None), (supplement, source),
                            (fused_hits[5:], None), (dense, 'semantic')):
         for hit in group:
             c = hit['chunk']
@@ -483,13 +484,14 @@ def run(query, book=None, mode='keyword', page=1, cur=None, *, place_attestation
                                     book_available=True, elapsed_ms=round((time.perf_counter()-started)*1000,2),
                                     candidate_counts=dict(semantic=len(dense), keyword=sum(map(len, batches)))))
 
-            if frame and frame['kind'] == 'strike':
-                def after_grounding(grounded):
+            if frame and frame['kind'] in ('strike', 'advice'):
+                def after_supplement(rows_in):
                     start = time.perf_counter()
-                    rows = _strike_preview(query, frame, hits, grounded, dense)
+                    rows = _role_preview(query, frame, hits, rows_in, dense)
                     timings['preview_review_ms'] = round((time.perf_counter()-start)*1000, 2)
                     preview(rows)
-                evidence_options['on_grounded'] = after_grounding
+                hook = 'on_person_opening' if frame['kind'] == 'advice' else 'on_grounded'
+                evidence_options[hook] = after_supplement
             else:
                 preview(hits[:5])
         experiment = None
