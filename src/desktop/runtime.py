@@ -180,9 +180,14 @@ class DesktopServer:
                     handler.wfile.flush()
 
                 try:
+                    # Scheduling hint only. Worker.query still owns locking,
+                    # index validation and process start/restart.
+                    proc = semantic_bridge.worker.proc
+                    cold = proc is None or proc.poll() is not None
                     result = handler._with_cur(lambda db: punctuated_search.run(
                         params.get("q", ""), book=params.get("book") or None,
                         mode="evidence", cur=db.cursor(), place_attestations=handler.place_attestations,
+                        parallel_recall=cold, preload_reranker=cold,
                         on_preview=lambda value: emit("preview", value)))
                     emit("final", result)
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):

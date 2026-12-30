@@ -17,6 +17,30 @@ from desktop.runtime import DesktopServer, InstanceLock, configure
 from scripts.pipeline import config
 
 
+class SearchStreamScheduling(unittest.TestCase):
+    def test_only_overlap_on_worker_start(self):
+        from io import BytesIO
+        from unittest.mock import Mock, patch
+        from search import punctuated_search, semantic_bridge
+
+        with (patch('desktop.runtime.configure'), patch('desktop.runtime.ThreadingHTTPServer') as server,
+              patch.object(punctuated_search, 'run', return_value={'hits': []}) as run):
+            DesktopServer(Path(__file__).parent)
+            handler_type = server.call_args.args[1]
+            for proc, cold in ((None, True), (Mock(), False), (Mock(), True)):
+                if proc is not None:
+                    proc.poll.return_value = 0 if cold else None
+                request = Mock(path='/api/desktop/search-stream?q=test', wfile=BytesIO())
+                request._with_cur.side_effect = lambda callback: callback(Mock())
+                with patch.object(semantic_bridge.worker, 'proc', proc):
+                    handler_type.search_stream(request)
+                run.assert_called_once()
+                self.assertIs(run.call_args.kwargs['parallel_recall'], cold)
+                self.assertIs(run.call_args.kwargs['preload_reranker'], cold)
+                self.assertEqual(json.loads(request.wfile.getvalue())['stage'], 'final')
+                run.reset_mock()
+
+
 class DesktopTests(unittest.TestCase):
     def setUp(self):
         parent = Path(__file__).resolve().parents[1] / "data" / "desktop" / "test-fixtures"
