@@ -9,6 +9,15 @@ from search.semantic_reranker import Reranker
 
 
 class Reuse(unittest.TestCase):
+    def test_batch_layout(self):
+        from search.semantic_reranker import _batch_sizes
+        self.assertEqual(_batch_sizes([], 4), ())
+        self.assertEqual(_batch_sizes([10]*6, 4), (4, 2))
+        self.assertEqual(_batch_sizes([1, 1, 50, 50, 50, 50], 4), (2, 4))
+        self.assertEqual(_batch_sizes([1, 1, 1, 50, 50, 50], 4), (3, 3))
+        self.assertEqual(_batch_sizes([1, 2, 3, 4, 5], 2), (2, 2, 1))
+
+
     def test_exact_batches_only(self):
         deps = str(Path(__file__).resolve().parents[1] / 'data/semantic/deps')
         sys.path.insert(0, deps)

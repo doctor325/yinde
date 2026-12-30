@@ -44,6 +44,35 @@ def _verified_tokenizer(folder, files, digest, load, overlap):
     return value, {k: round(v*1000, 2) for k,v in timings.items()}
 
 
+def _batch_sizes(widths, limit):
+    """Minimize padded positions for sorted widths without adding calls.
+
+    At a batch boundary only 0..limit-1 unused slots can remain. Prefer
+    full earlier batches on ties, preserving the original layout if optimal.
+    """
+    n = len(widths)
+    calls = (n + limit - 1) // limit
+    spare = calls * limit - n
+    if not spare:
+        return (limit,) * calls
+    plans = {0: (0, ())}
+    for step in range(calls):
+        following = {}
+        for used, (cost, sizes) in plans.items():
+            for skipped in range(spare - used + 1):
+                size = limit - skipped
+                end = (step + 1) * limit - used - skipped
+                if end > n:
+                    continue
+                candidate = (cost + size * widths[end - 1], sizes + (size,))
+                prev = following.get(used + skipped)
+                if (prev is None or candidate[0] < prev[0] or
+                        (candidate[0] == prev[0] and candidate[1] > prev[1])):
+                    following[used + skipped] = candidate
+        plans = following
+    return plans[spare][1]
+
+
 class Reranker:
     def __init__(self, state, *, threads=8, overlap=False):
         started = time.perf_counter()
@@ -75,7 +104,7 @@ class Reranker:
                             **preparation,
                             session=round((time.perf_counter()-session)*1000, 2))
 
-    def score(self, query, texts, *, batch_size=4):
+    def score(self, query, texts, *, batch_size=4, balance_padding=False):
         from search.zh import to_simplified
         if not isinstance(query, str) or not 1 <= len(query.strip()) <= 300:
             raise ValueError('Invalid query')
@@ -100,8 +129,14 @@ class Reranker:
         scores = self.np.empty(len(texts), dtype='float32')
         order = sorted(range(len(texts)), key=lambda i: lengths[i])
         reused = 0
-        for lo in range(0, len(order), batch_size):
-            ids = order[lo:lo+batch_size]
+        if balance_padding:
+            sizes = _batch_sizes([len(encoded[i].ids) for i in order], batch_size)
+        else:
+            sizes = [min(batch_size, len(order)-i) for i in range(0, len(order), batch_size)]
+        lo = 0
+        for size in sizes:
+            ids = order[lo:lo+size]
+            lo += size
             batch = [encoded[i] for i in ids]
             width = max(len(x.ids) for x in batch)
             for item in batch:
