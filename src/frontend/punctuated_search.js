@@ -396,6 +396,7 @@ function punctuatedSearchResults(result) {
       ${hit.person_opening?`<p class="quiet"><a href="${esc(punctuatedHitLink(hit.person_opening,returnTo))}">传记开篇 · ${esc(hit.person_opening.name)}${hit.person_opening.courtesy?'，字'+esc(hit.person_opening.courtesy):''}</a> · 仅核对称谓，事件归属请查正文</p>`:''}
       <div class="blk-text">${readingTextHtml(c.text_orig,{pb:false})}</div>
       ${punctuatedPolityEvidence(evidence,returnTo,Boolean(hit.advice_evidence))}
+      ${hit.appointment_parallel?`<section class="polity-evidence"><strong>本段引语边界不明，尚未确认。可对照其他史书同句</strong><dl>${punctuatedEvidenceCitations(hit.appointment_parallel,returnTo)}</dl></section>`:''}
       ${hit.role_detail?`<section class="polity-evidence"><strong>${hit.role_detail.reversed?'原文中的行动方向与问句相反':'原文中的作答线索'}</strong><dl>${punctuatedEvidenceCitations(hit.role_detail.citations,returnTo)}</dl></section>`:''}
       ${hit.biography_detail?`<section class="polity-evidence"><strong>${hit.biography_detail.kind==='sequence'?'受杖前后经过 · 原因尚未确认':'本传中的作答线索'}</strong><dl>${punctuatedEvidenceCitations(hit.biography_detail.citations,returnTo)}</dl></section>`:''}
       ${punctuatedCampaignEvidence(hit.evidence_audit?.campaign_evidence,returnTo)}

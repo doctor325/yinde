@@ -141,6 +141,19 @@ class Roles(unittest.TestCase):
         self.assertIsNone(locate(q, lead + '甲乙拜他人為太守。', ''))
         self.assertIsNone(locate(q, '甲乙拜丙丁為太守。', ''))
 
+    def test_appointment_direction_and_ambiguity(self):
+        q = parse('甲乙任命丙丁做什么官？')
+        def review(text):
+            return locate(q, text, '', include_reverse_appointment=True)
+        text = '先是有議。丙丁乃拜甲乙為太守。'
+        reverse, refs = review(text)
+        self.assertTrue(reverse)
+        self.assertEqual(text[slice(*refs['任命与官职'])], '丙丁乃拜甲乙為太守')
+        self.assertFalse(review('甲乙拜丙丁為太守。')[0])
+        for ambiguous in ('甲乙拜丙丁為太守。丙丁拜甲乙為校尉。', '丙丁未拜甲乙為太守。',
+                          '曰：「有議。丙丁拜甲乙為太守。」', '曰：「有議。丙丁拜甲乙為太守。'):
+            self.assertIsNone(review(ambiguous))
+
     def test_combat(self):
         q = parse('甲乙在北城如何斩杀丙丁？')
         reverse = parse('丙丁在北城如何斩杀甲乙？')

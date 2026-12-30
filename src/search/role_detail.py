@@ -105,7 +105,21 @@ def strike_spans(frame, body, head, *, abbreviated=False):
         return matches[0]
 
 
-def locate(frame, source, heading):
+def _appointment(frame, body):
+    actor, patient = frame['actor'], frame['patient']
+    if actor == patient:
+        return
+    matches = []
+    for reverse, giver, recipient in ((False, actor, patient), (True, patient, actor)):
+        pattern = (rf'(?:^|[。！？；\n])\s*(?P<event>{giver}(?:乃|遂)?拜{recipient}[为爲]'
+                   r'[\u3400-\u9fff]{2,8})(?=[，。；])')
+        for m in re.finditer(pattern, body):
+            matches.append((reverse, {'任命与官职': m.span('event')}))
+    if len(matches) == 1:
+        return matches[0]
+
+
+def locate(frame, source, heading, *, include_reverse_appointment=False):
     """Return original spans and role direction. Short names require local anchors."""
     text = zh.to_simplified(source)
     if len(text) != len(source):
@@ -120,11 +134,10 @@ def locate(frame, source, heading):
         m = re.match(rf'\s*(?P<fact>{actor}，?字{NAME})(?=[，。；])', body)
         if m:
             return False, {'姓名与表字': m.span('fact')}
-    if kind == 'appointment' and actor != frame['patient']:
-        m = re.search(boundary + rf'(?P<event>{actor}(?:乃|遂)?拜{frame["patient"]}[为爲]'
-                      r'[\u3400-\u9fff]{2,8})(?=[，。；])', body)
-        if m:
-            return False, {'任命与官职': m.span('event')}
+    if kind == 'appointment':
+        match = _appointment(frame, body)
+        if match and (include_reverse_appointment or not match[0]):
+            return match
     if kind == 'office':
         helper, patient = frame['helper'], frame['patient']
         if len({helper, patient, actor}) != 3:
@@ -314,6 +327,39 @@ def corroborated_strike(frame, c, sources, anchors):
     return reverse, refs
 
 
+def _parallel_appointments(hits, frame, sources):
+    """An unclosed quote cannot establish narration. Link exact parallels only."""
+    verified = [h['role_detail']['citations']['任命与官职'] for h in hits
+                if '任命与官职' in h.get('role_detail', {}).get('citations', {})]
+    if not verified:
+        return
+    for hit in hits:
+        c = hit['chunk']
+        if (c['layer'] != 'body' or hit.get('role_detail') or hit.get('advice_evidence')
+                or hit.get('polity_evidence') or hit['evidence_audit'].get('status') != 'insufficient'):
+            continue
+        text = zh.to_simplified(c['text_orig'])
+        match = _appointment(frame, text)
+        if not match or len(text) != len(c['text_orig']):
+            continue
+        start, end = match[1]['任命与官职']
+        # Only a masked span without any closing quote from that span
+        # onward can be inside an unfinished speech. Never unmask it.
+        if (any(ch in event_attachment._CLOSE_QUOTE for ch in text[start:])
+                or event_attachment.narrative(text)[start:end].strip()):
+            continue
+        try:
+            local = sources.check(source_ref(c, start, end))
+        except ValueError:
+            continue
+        citations = {'本段（引语边界未明）': local}
+        for ref in verified:
+            if ref['book_id'] != c['book_id'] and ref['quote'] == local['quote']:
+                citations.setdefault(ref['title'], ref)
+        if len(citations) > 1:
+            hit['appointment_parallel'] = citations
+
+
 def review(query, hits, *, frame=None):
     frame = frame or parse(query)
     if not frame:
@@ -326,7 +372,7 @@ def review(query, hits, *, frame=None):
             c = hit['chunk']
             if c['layer'] != 'body' or hit.get('advice_evidence') or hit.get('polity_evidence'):
                 continue
-            match = locate(frame, c['text_orig'], c.get('heading', ''))
+            match = locate(frame, c['text_orig'], c.get('heading', ''), include_reverse_appointment=True)
             if not match:
                 if frame['kind'] == 'strike':
                     pending.append(hit)
@@ -351,6 +397,8 @@ def review(query, hits, *, frame=None):
                 tool = zh.to_simplified(refs['所用器物']['quote'])
                 anchors.setdefault((reversed_roles, tool), refs['行动者与击打对象'])
             mark(hit, reversed_roles, refs)
+        if frame['kind'] == 'appointment':
+            _parallel_appointments(hits, frame, sources)
         for hit in pending:
             try:
                 result = linked_strike(frame, hit['chunk'], sources)
