@@ -336,6 +336,34 @@ class LocalRag(unittest.TestCase):
         self.assertNotIn('person_support', answer)
         self.assertEqual(len(answer['claims']), 1)
 
+    def test_book_scope_requires_each_cited_work(self):
+        packet = dict(evidence=[dict(id='E1', book_id='a', quote='甲一人'),
+                                dict(id='E2', book_id='b', quote='乙二人')])
+        books = {'甲史': ('a',), '甲书': ('a',), '乙史': ('b',)}
+        question = '《甲史》和《乙史》怎么记载？'
+
+        def judge(text, ids, q=question):
+            raw = dict(status='answer', claims=[dict(text=text, evidence_ids=ids)])
+            return local_rag.validate_answer(raw, packet, Lenient(), q)
+
+        with patch('search.source_catalog.book_ids', side_effect=lambda n: books.get(n, ())):
+            for text in ('两书均未记日期。', '《甲史》和《乙史》均未记日期。'):
+                rejected = judge(text, ['E1'])
+                self.assertEqual(rejected['status'], 'insufficient')
+                self.assertEqual(rejected['rejected_claims'][0]['missing_books'], ['乙史'])
+            self.assertEqual(judge('两书各有记载。', ['E1', 'E2'])['status'], 'answer')
+            partial = judge('《甲书》记甲一人。', ['E1', 'E2'])
+            self.assertEqual(partial['status'], 'partial')
+            self.assertEqual(partial['claims'][0]['evidence_ids'], ['E1'])
+            self.assertIn('乙史', partial['missing_support'][0])
+            single = judge('记甲一人。', ['E1', 'E2'], '只看《甲史》')
+            self.assertEqual(single['status'], 'answer')
+            self.assertEqual(single['excluded_citations'][0]['evidence_ids'], ['E2'])
+            wrong = judge('记甲二人。', ['E1', 'E2'], '只看《甲史》')
+            self.assertEqual(wrong['rejected_claims'][0]['unsupported_quantities'], ['二人'])
+            self.assertEqual(judge('《乙史》记乙二人。', ['E2'], '只看《甲史》')['status'],
+                             'insufficient')
+
     def test_multi_chapter_claim_must_cite_both_chapters(self):
         packet = dict(evidence=[
             dict(id='E1', book_id='a', title='甲史/卷1', quote='甲', ranges=[[0, 0, 1]],

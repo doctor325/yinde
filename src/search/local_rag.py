@@ -472,6 +472,38 @@ def _person_answer(answer, question, packet, persons):
     return dict(answer, claims=[*answer['claims'], claim])
 
 
+def _book_scope(text):
+    """Resolve named works through the edition catalog, merging aliases."""
+    result = {}
+    for name in source_catalog.mentions(text)[0]:
+        ids = frozenset(source_catalog.book_ids(name))
+        if ids:
+            result.setdefault(ids, name)
+    return result
+
+
+def _scope_citations(text, refs, requested):
+    named = _book_scope(text)
+    # A separately attributed statement may cover just one side of a comparison.
+    # Unattributed summaries and collective statements must cover all sides.
+    required = dict(named)
+    if not named or re.search(r'两书|二书|各书|上述诸书', zh.to_simplified(text)):
+        required.update(requested)
+    if not required:
+        return refs, [], []
+    kept, removed = [], []
+    for ref in refs:
+        book = ref.get('book_id')
+        if any(book in ids for ids in required) and (
+                not requested or any(book in ids for ids in requested)):
+            kept.append(ref)
+        else:
+            removed.append(ref['id'])
+    missing = [name for ids, name in required.items()
+               if not any(ref.get('book_id') in ids for ref in kept)]
+    return kept, missing, removed
+
+
 def validate_answer(raw, packet, sources, question=''):
     if not isinstance(raw, dict):
         raise ValueError('无效的释读状态')
@@ -490,7 +522,8 @@ def validate_answer(raw, packet, sources, question=''):
                 or not isinstance(person['name'], str) or not 1 <= len(person['name'].strip()) <= 12
                 or not isinstance(person['role'], str) or not 1 <= len(person['role'].strip()) <= 12):
             raise ValueError('无效的人物字段')
-    checked, rejected = [], []
+    requested = _book_scope(question)
+    checked, rejected, excluded = [], [], []
     for claim in claims:
         if not isinstance(claim, dict) or claim.keys() != {'text', 'evidence_ids'}:
             raise ValueError('无效的释读主张')
@@ -501,6 +534,12 @@ def validate_answer(raw, packet, sources, question=''):
                 not isinstance(key, str) or key not in by_id for key in ids):
             raise ValueError('引用编号不属于本次证据包')
         citations = [sources.check(by_id[key]) for key in dict.fromkeys(ids)]
+        citations, missing, removed = _scope_citations(text, citations, requested)
+        if missing:
+            rejected.append(dict(text=text.strip(), evidence_ids=list(ids), missing_books=missing))
+            continue
+        if removed:
+            excluded.append(dict(text=text.strip(), evidence_ids=removed))
         unsupported = _unsupported_quantities(text, [ref['quote'] for ref in citations])
         if unsupported:
             rejected.append(dict(text=text.strip(),
@@ -516,7 +555,16 @@ def validate_answer(raw, packet, sources, question=''):
                   rejected_claims=rejected)
     if supported:
         answer['person_support'] = supported
-    return _person_answer(answer, question, packet, supported)
+    answer = _person_answer(answer, question, packet, supported)
+    if excluded:
+        answer['excluded_citations'] = excluded
+    if requested and answer["claims"]:
+        used = {by_id[key]['book_id'] for claim in answer['claims'] for key in claim['evidence_ids']}
+        gaps = [name for ids, name in requested.items() if ids.isdisjoint(used)]
+        if gaps:
+            answer['missing_support'] = [f'《{name}》的相关原文引用' for name in gaps]
+            answer['status'] = 'partial'
+    return answer
 
 
 def _verify(raw, refs, labels, packet, sources):

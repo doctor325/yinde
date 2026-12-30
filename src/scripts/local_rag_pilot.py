@@ -37,6 +37,10 @@ def render(report):
                 citations = ' '.join(f'<a href="#{key}">[{key}]</a>' for key in claim['evidence_ids'])
                 body.append(f"<p>{escape(claim['text'])} {citations}</p>")
             for rejected in answer.get('rejected_claims', ()):
+                if missing_books := rejected.get('missing_books'):
+                    titles = '、'.join(f'《{escape(name)}》' for name in missing_books)
+                    body.append(f'<p>该项结论缺少符合问题范围的{titles}原文引用，未采纳。</p>')
+                    continue
                 reason = rejected.get('unsupported_quantities') or rejected.get('missing_chapters') or []
                 note = f"（{escape('、'.join(map(str, reason)))}）" if reason else ''
                 body.append(f"<p>已拒答：{escape(rejected['text'])}{note}</p>")
