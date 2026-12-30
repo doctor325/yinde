@@ -26,6 +26,19 @@ class FollowUpTest(unittest.TestCase):
                 self.assertNotIn('arms', audit.follow_up(None, self.q, hits))
             probe.assert_not_called()
 
+    def test_coverage_prefers_fuller_body_but_preserves_first_baseline(self):
+        question = '《甲史》和《乙史》里林舟修桥，乡民为什么欢迎？'
+        hits = [hit(1, 'a', '乡民欢迎。'), hit(2, 'a', '林舟在此修桥，乡民聚集。'),
+                hit(3, 'b', '林舟曾修桥，乡民欢迎。', 'annotation'),
+                hit(4, 'c', '林舟曾修桥，乡民欢迎。')]
+        self.assertEqual(audit.choose_terms(question, hits, {'a', 'b'}, 'first'),
+                         ('乡民', '欢迎'))
+        self.assertEqual(audit.choose_terms(question, hits, {'a', 'b'}, 'coverage'),
+                         ('林舟', '修桥'))
+        tie = [hits[0], hit(5, 'a', '林舟曾修桥。')]
+        self.assertEqual(audit.choose_terms(question, tie, {'a'}, 'coverage'),
+                         ('乡民', '欢迎'))
+
     def test_gap_excludes_other_books_and_duplicates(self):
         def lookup(db, term, book, page_size):
             self.assertEqual(term, '林舟 修桥')

@@ -11,8 +11,8 @@ from search.polity_evidence import Sources, covered
 BUDGET = 20
 
 
-def terms_from_hit(question, chunk):
-    """Two disjoint common strings, never matching across book-title boundaries."""
+def _common_terms(question, chunk):
+    """Collect non-nested common strings without crossing book-title boundaries."""
     body = search.normalize(chunk['text_orig'])
     matches = []
     for part in re.split(r'《[^》]+》|[，。！？、；]', question):
@@ -22,7 +22,30 @@ def terms_from_hit(question, chunk):
                 term = text[start:start + length]
                 if not any(term in other or other in term for other in matches):
                     matches.append(term)
-    return tuple(matches[:2])
+    return tuple(matches)
+
+
+def terms_from_hit(question, chunk):
+    return _common_terms(question, chunk)[:2]
+
+
+def choose_terms(question, hits, books, strategy):
+    """Use the original order to break ties; never infer roles from term overlap."""
+    if strategy not in ('first', 'coverage'):
+        raise ValueError('unknown anchor strategy')
+    best = ()
+    for hit in hits[:5]:
+        chunk = hit['chunk']
+        if chunk['book_id'] not in books or chunk['layer'] != 'body':
+            continue
+        terms = _common_terms(question, chunk)
+        if len(terms) < 2:
+            continue
+        if strategy == 'first':
+            return terms[:2]
+        if sum(map(len, terms)) > sum(map(len, best)):
+            best = terms
+    return best[:2]
 
 
 def matches(chunk, terms):
@@ -39,7 +62,7 @@ def unique_hits(hits):
             seen.add(cid)
 
 
-def follow_up(db, question, hits):
+def follow_up(db, question, hits, *, strategy='first'):
     names, _ = source_catalog.mentions(question)
     books = {}
     for name in names:
@@ -49,13 +72,7 @@ def follow_up(db, question, hits):
         books[ids[0]] = name
     if len(books) != 2:
         return {'reason': 'requires two distinct books'}
-    terms = ()
-    for hit in hits[:5]:
-        chunk = hit['chunk']
-        if chunk['book_id'] in books and chunk['layer'] == 'body':
-            terms = terms_from_hit(question, chunk)
-            if len(terms) == 2:
-                break
+    terms = choose_terms(question, hits, books, strategy)
     if len(terms) < 2:
         return {'reason': 'no anchor pair'}
     present = {h['chunk']['book_id'] for h in hits[:5] if matches(h['chunk'], terms)}
