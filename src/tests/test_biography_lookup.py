@@ -6,6 +6,32 @@ from search.biography_lookup import _continuations, _titled_opening, _toc_rows, 
 
 
 class BiographyLookup(unittest.TestCase):
+    def test_chapter_openings_preserve_whole_first_block(self):
+        import json
+        import sqlite3
+        from search.biography_lookup import _chapter_openings
+        conn = sqlite3.connect(':memory:')
+        self.addCleanup(conn.close)
+        conn.row_factory = sqlite3.Row
+        conn.executescript("""
+            CREATE TABLE books(book_id,title);
+            INSERT INTO books VALUES ('a','宋史'),('b','未知书');
+            CREATE TABLE chapters(page_id INTEGER PRIMARY KEY,title,book_id,revision_id,
+                                  source_url,sort_number,source_sha256,status,blocks_json);
+        """)
+        texts = ['神宗一', '甲' * 600 + '末', '乙"]丙']
+        for i, text in enumerate(texts):
+            blocks = [dict(kind='heading', text=text), dict(kind='body', text='后文'*500)]
+            conn.execute("INSERT INTO chapters VALUES (?, '', 'a', 1, '', 1, '', 'readable', ?)",
+                         (i, json.dumps(blocks, ensure_ascii=False)))
+        conn.executescript("""
+            INSERT INTO chapters VALUES (3,'','a',1,'',1,'','partial_render','[]');
+            INSERT INTO chapters VALUES (4,'','b',1,'',1,'','readable','[]');
+        """)
+        rows = list(_chapter_openings(conn))
+        self.assertEqual([(r['opening_kind'], r['opening']) for r in rows],
+                         [('heading', t) for t in texts] + [(None, None)])
+
     def test_source_openings(self):
         self.assertEqual(opening_aliases('宋史','\n神宗某某皇帝，諱頊，'),['宋神宗','赵顼'])
         self.assertEqual(opening_aliases('舊唐書','高祖某某皇帝諱淵，'),['唐高祖','李渊'])

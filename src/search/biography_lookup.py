@@ -132,18 +132,45 @@ def _titled_opening(book, text, catalog_label):
     return [dynasty + title, surname + match[1]], [title, *([epithet] if len(epithet) > 1 else [])]
 
 
+def _chapter_openings(conn):
+    """Read the first complete block only. Long openings use the full JSON path."""
+    books = [r['book_id'] for r in conn.execute('SELECT book_id,title FROM books')
+             if _house(r['title'])]
+    if not books:
+        return
+    params = ','.join('?' for _ in books)
+    rows = conn.execute(f"""
+        SELECT c.page_id,c.title,c.book_id,b.title AS book_title,c.revision_id,c.source_url,c.sort_number,
+               c.source_sha256,substr(c.blocks_json,1,512) AS prefix
+        FROM chapters c JOIN books b USING(book_id)
+        WHERE c.status IN ('readable','partial_render','insufficient_punctuation')
+          AND c.book_id IN ({params})
+        ORDER BY c.page_id
+    """, books)
+    decoder = json.JSONDecoder()
+    for row in rows:
+        data = dict(row)
+        prefix = (data.pop('prefix') or '').lstrip()
+        block = None
+        if prefix.startswith('['):
+            try:
+                block, _ = decoder.raw_decode(prefix[1:].lstrip())
+            except json.JSONDecodeError:
+                pass
+        if isinstance(block, dict):
+            data.update(opening_kind=block.get('kind'), opening=block.get('text'))
+        else:
+            data['opening_kind'], data['opening'] = conn.execute("""
+                SELECT json_extract(blocks_json,'$[0].kind'), json_extract(blocks_json,'$[0].text')
+                FROM chapters WHERE page_id=?""", (data['page_id'],)).fetchone()
+        yield data
+
+
 @lru_cache(maxsize=1)
 def _entries(signature, catalog_signature):
     catalog = _catalog(catalog_signature)
     with punctuated.connect() as conn:
-        rows = conn.execute("""
-            SELECT c.page_id,c.title,c.book_id,b.title AS book_title,c.revision_id,c.source_url,c.sort_number,
-                   c.source_sha256,
-                   json_extract(c.blocks_json,'$[0].kind') AS opening_kind,
-                   json_extract(c.blocks_json,'$[0].text') AS opening
-            FROM chapters c JOIN books b USING(book_id)
-            WHERE c.status IN ('readable','partial_render','insufficient_punctuation')
-        """)
+        rows = _chapter_openings(conn)
         entries = []
         chapters = {}
         for row in rows:
