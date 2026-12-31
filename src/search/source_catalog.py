@@ -100,7 +100,16 @@ def chapters(book_id):
 
 
 def book_ids(name):
-    return books().get(normalize(name), ())
+    """Prefer an exact catalogue title, then compare book-only spellings."""
+    key = normalize(name)
+    catalog = books()
+    if key in catalog:
+        return catalog[key]
+    # The general converter preserves 後. Fold it only for complete book
+    # titles, keeping all candidate editions for ambiguity checks.
+    folded = key.replace('後', '后')
+    return tuple(sorted({bid for title, ids in catalog.items()
+                         if title.replace('後', '后') == folded for bid in ids}))
 
 
 def catalogued_books():
