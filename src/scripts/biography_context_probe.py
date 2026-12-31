@@ -11,6 +11,10 @@ normalize = punctuated_search.normalize
 
 def intent(question):
     text = normalize(question)
+    appeal = re.fullmatch(r'(?:里|中|记载的)?([㐀-鿿]{2,5})(?:派|遣)谁(?:向|找|去向)([㐀-鿿]{2,5})(?:求救|求援|请援)',
+                          normalize(re.sub(r'《[^》]+》', '', question)))
+    if appeal:
+        return 'recipient', appeal.groups()
     dispatch = re.search(r'(?:派|遣)(?:谁|何人)(?:去|往|到|赴)(.{2,6}?)(?:求援|求救|请援)', text)
     if dispatch:
         return 'dispatch', dispatch[1]
@@ -20,9 +24,38 @@ def intent(question):
     return None
 
 
+def recipient_match(sender, recipient, sentence):
+    """Locate a reported appeal, never infer the recipient from a nearby name."""
+    if any(ch in sentence for ch in '「」『』'):
+        return False
+    clauses = [normalize(c) for c in re.split(r'[，。；：]', sentence)]
+    # A shortened name is only used inside the corresponding biography.
+    subject = rf'(?:{re.escape(sender)}|{re.escape(sender[1:])})'
+    for i, clause in enumerate(clauses):
+        action = re.fullmatch(r'(.*?)(?:遣|派)(.{1,12}?)(?:(?:求援|求救|请援)[于於](.+))?', clause)
+        if not action or re.search('遣|求救|求援|请援|未|勿|欲|不|质', action[2]):
+            continue
+        prefix = action[1]
+        if prefix in ('', '乃', '遂', '因') and i:
+            prefix = clauses[i - 1]
+        if not re.fullmatch(rf'(?:先是|时|初)?{subject}(?:逼急|大急|急|乃|遂|因|复)?', prefix):
+            continue
+        address = action[3]
+        if not address and i + 1 < len(clauses):
+            appeal = re.fullmatch(r'(?:求援|求救|请援)[于於](.+)', clauses[i + 1])
+            address = appeal[1] if appeal else None
+        if address and address.endswith(recipient):
+            title = address[:-len(recipient)]
+            if not title or re.fullmatch(r'.{0,4}(?:相|太守|刺史|将军|王|公|侯)', title):
+                return True
+    return False
+
+
 def matches(plan, sentence):
     kind, target = plan
     text = normalize(sentence)
+    if kind == 'recipient':
+        return recipient_match(*target, sentence)
     if kind == 'dispatch':
         if re.search(r'(?:未|不|勿|欲|拟)(?:遣|派|使)', text):
             return False
@@ -65,6 +98,8 @@ def supplement(question, hits, sources, mode):
         heading = chunk.get('heading', '')
         if (book not in books or book in selected or chunk['layer'] != 'body'
                 or not heading or normalize(heading) not in normalize(question)):
+            continue
+        if plan[0] == 'recipient' and normalize(heading) != plan[1][0]:
             continue
         sources.check(source_ref(chunk, 0, len(chunk['text_orig'])))
         page, blocks = sources.page(chunk['page_id'])
