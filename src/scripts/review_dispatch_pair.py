@@ -3,7 +3,6 @@ import json
 import re
 
 from scripts.biography_context_probe import intent, recipient_envoy, supplement
-from scripts.read_dispatch_pair import OUT, paired
 from scripts.dispatch_diagnosis import claim_parts, explain
 from search import punctuated, source_catalog
 from search.evidence_context import IDENTITY
@@ -95,6 +94,7 @@ def review(question, packet, answer, hits, sources):
 
 
 def main():
+    from scripts.read_dispatch_pair import OUT, paired
     from scripts.local_rag_pilot import render
     saved = json.loads((OUT / 'inputs.json').read_bytes())
     with punctuated.connect() as lib:

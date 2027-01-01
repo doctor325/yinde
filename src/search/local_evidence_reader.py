@@ -5,6 +5,8 @@ from pathlib import Path
 import secrets
 import socket
 import subprocess
+import threading
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -23,16 +25,25 @@ class LocalReader:
         if backend not in ('cpu', 'vulkan'):
             raise ValueError('Unknown local reader backend')
         self.backend = backend
+        from scripts.pipeline import config
+        root = Path(config.PROJECT_ROOT).resolve() if getattr(sys, 'frozen', False) else ROOT
+        self.cancelled = threading.Event()
         self.home = Path(home).resolve()
-        if not self.home.is_relative_to(ROOT):
+        if not self.home.is_relative_to(root):
             raise ValueError('Reader assets must remain inside this repository')
         self.log_dir = Path(log_dir).resolve() if log_dir is not None else self.home
-        if not self.log_dir.is_relative_to(ROOT):
+        if not self.log_dir.is_relative_to(root):
             raise ValueError('Reader logs must remain inside this repository')
         self.timeout = timeout
         self.process = self.log = None
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         self.key = secrets.token_hex(24)
+
+    def cancel(self):
+        self.cancelled.set()
+        proc = self.process
+        if proc and proc.poll() is None:
+            proc.terminate()
 
     def gpu_arguments(self):
         return ['-ngl', '0'] if self.backend == 'cpu' else ['-ngl', '99', '--device', 'Vulkan0']
@@ -88,6 +99,8 @@ class LocalReader:
         if self.receipt['assets'] != list(self.assets) or self.receipt['model'] != self.model_spec['id']:
             raise ValueError('Unrecognized dependency receipt')
         for asset in self.assets:
+            if self.cancelled.is_set():
+                raise RuntimeError('Reading cancelled')
             path=self.home/asset['name']
             if path.stat().st_size!=asset['bytes'] or digest(path)!=asset['sha256']:
                 raise ValueError('Reader dependency failed integrity check')
@@ -117,6 +130,8 @@ class LocalReader:
                 '--no-context-shift','--cache-ram','0'],cwd=self.home,env=env,
                 stdin=subprocess.DEVNULL,stdout=self.log,stderr=self.log,
                 creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            if self.cancelled.is_set():
+                raise RuntimeError('Reading cancelled')
             self._wait_ready(started)
             self.startup_ms=round((time.perf_counter()-started)*1000,2)
             return self

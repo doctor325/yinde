@@ -147,7 +147,7 @@ async function punctuatedSearchView(params, revision, semantic = false) {
         punctuatedSearchResults(value)+'</section>';
       bindPunctuatedCitations(box);
     }
-    if (!restore) prior?.stream?.abort();
+    if (!restore) { prior?.stream?.abort(); prior?.result?.stopReading?.(); }
     try {
       let result;
       if (restore && prior.pending) {
@@ -194,7 +194,10 @@ async function punctuatedSearchView(params, revision, semantic = false) {
         }
       }
       const literalResults=literal ? '<details class="literal-search-matches"><summary>查看字面匹配</summary>'+punctuatedSearchResults(literal)+'</details>' : '';
-      box.innerHTML=punctuatedSearchResults(result)+expansionNote+literalResults;
+      const reading=window.YindeSearchStream && strategy==='evidence' && result.reading_snapshot;
+      box.innerHTML=(reading?'<section class="polity-evidence" data-reading aria-live="polite"></section>':'')+
+        punctuatedSearchResults(result)+expansionNote+literalResults;
+      if (reading) startDesktopReading(box.querySelector('[data-reading]'),result,current,hash);
       if (library && !expansionNote && !result.evidence_unavailable)
         lastPunctuatedSearch={hash,library,strategy,result,literal};
       bindPunctuatedCitations(box);
@@ -415,4 +418,72 @@ function punctuatedSearchResults(result) {
   if(result.query_plan)html+=`<details><summary>本次规则线索</summary><p>${esc((result.query_plan.literal_hypotheses||(result.query_plan.clues||[]).map(c=>c.text)).join('、'))}</p><p>规则和相似性仅用于找候选，人物归属与事件关系尚未核实。</p></details>`;
   if(result.trace_id)html+=`<details><summary>本机查询记录</summary><p>${esc(result.trace_id)}</p></details>`;
   return html;
+}
+function desktopReadingHtml(data, back) {
+  const refs=new Map(data.evidence.map(ref=>[ref.id,ref]));
+  function links(ids) {
+    return ids.map(id=>{
+      const ref=refs.get(id);
+      if (!ref) return '';
+      const parts=ref.ranges.map(([block_index,start,end])=>({block_index,start,end}));
+      const url=punctuatedHitLink({...ref,parts},back);
+      return '<a href="'+esc(url)+'">'+esc(ref.title)+' · '+esc(id)+'</a>';
+    }).join('　');
+  }
+  const review=data.review, answer=data.answer;
+  const heading={conflict:'回答与引用不符',partial:'部分说法有依据',insufficient:'引用不足以回答',
+    unparsed:'尚无法核对这种表述',needs_review:'尚待核对',literal_match:'所核字段与原句一致',
+    equivalent:'所核字段的数值一致'}[review.claim_status];
+  const notes=new Set();
+  for (const row of review.rows||[]) {
+    const d=row.detail;
+    if (d.result==='echo') continue;
+    if (d.result==='action_conflict')
+      notes.add('<p>原文记载送去做人质，不能据此认定为求救。</p><blockquote>'+esc(d.evidence.quote)+'</blockquote>'+links([d.evidence.id]));
+    else if (d.result==='count_conflict')
+      notes.add('<p>原文为 '+esc(String(d.cited))+' 人，回答写成 '+esc(String(d.stated))+' 人。</p>');
+    else if (d.field==='kinship')
+      notes.add('<p>原文写作「'+esc(d.value)+'」，完整姓名仍缺旁证。</p>'+links(Object.values(row.direct).flat()));
+    else if (row.missing.length)
+      notes.add('<p>尚缺直接记载派遣经过的引文 · '+esc(row.missing.join('、'))+'</p>');
+    for (const source of d.by_source||[]) {
+      const person=source.envoy==='explicit'?'写明'+source.written:source.envoy==='later_short_form_only'?'后文仅见简称':'使者待核';
+      const place={explicit:'明写目的地',via_garrison:'目的地由驻地和求援对象推断'}[source.destination]||'目的地待核';
+      notes.add('<p>'+links(row.direct[source.book])+' · '+esc(person+'，'+place)+'</p><blockquote>'+esc(source.quote)+'</blockquote>');
+      if (source.scene) notes.add('<p class="quiet">守'+esc(source.scene)+'的背景仍需其他原文核实。</p>');
+    }
+  }
+  const prose=answer.claims.map(c=>'<p>'+esc(c.text)+'　'+links(c.evidence_ids)+'</p>').join('');
+  const collapse=heading && !['literal_match','equivalent'].includes(review.claim_status);
+  return '<strong>本地释读 · '+(heading||'模型草稿，需核对原文')+'</strong>'+[...notes].join('')+
+    (prose ? (collapse?'<details><summary>查看模型草稿与引用</summary>'+prose+'</details>':prose):
+      '<p>现有史料不足以作答。</p>');
+}
+
+function startDesktopReading(panel,result,current,back) {
+  const snapshot=result.reading_snapshot;
+  const post=(cancel,signal)=>fetch('/api/desktop/reading',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({snapshot,cancel}),signal});
+  if (!result.readingTask) {
+    const controller=new AbortController();
+    let finished=false;
+    result.stopReading=()=>{
+      if (finished || controller.signal.aborted) return;
+      controller.abort();
+      post(true).catch(()=>{});
+    };
+    result.readingTask=post(false,controller.signal).then(async response=>{
+      const data=await response.json();
+      if (!response.ok || data.snapshot!==snapshot) return {error:data.error||'本地释读不可用'};
+      return data;
+    }).catch(()=>({error:controller.signal.aborted?'已停止释读':'本地释读未完成'}))
+      .finally(()=>{finished=true;});
+  }
+  panel.innerHTML='<span role="status">正在用本机 Qwen 释读，可先阅读下方史料。</span> <button type="button" class="btn">停止释读</button>';
+  panel.querySelector('button').addEventListener('click',result.stopReading);
+  result.readingTask.then(data=>{
+    if (!current() || !panel.isConnected) return;
+    if (data.error) panel.textContent=data.error+'。下方史料仍可阅读。';
+    else panel.innerHTML=desktopReadingHtml(data,back);
+  }).catch(()=>{if (current()) panel.textContent='释读无法显示，下方史料仍可阅读。';});
 }

@@ -104,6 +104,8 @@ class DesktopServer:
         frontend = configure(root)
         from api.main import Handler
         from search.attested_places import ATTESTED_PLACES
+        from desktop.readings import Readings
+        self.readings = readings = Readings(root)
         self.token = secrets.token_urlsafe(32)
         token = self.token
         preferences = root / "src" / "data" / "desktop" / "preferences.json"
@@ -189,6 +191,7 @@ class DesktopServer:
                         mode="evidence", cur=db.cursor(), place_attestations=handler.place_attestations,
                         parallel_recall=cold, preload_reranker=cold,
                         on_preview=lambda value: emit("preview", value)))
+                    result['reading_snapshot'] = readings.remember(result)
                     emit("final", result)
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     return
@@ -202,6 +205,35 @@ class DesktopServer:
             def do_POST(handler):
                 if not handler.authorized():
                     return
+                if handler.path == "/api/desktop/reading":
+                    if handler.headers.get("Origin") != f"http://127.0.0.1:{handler.server.server_port}":
+                        return handler._err("invalid origin", 403)
+                    try:
+                        length = int(handler.headers.get("Content-Length", "0"))
+                        if not 0 < length <= 256:
+                            return handler._err("invalid length", 413)
+                        handler.connection.settimeout(5)
+                        body = json.loads(handler.rfile.read(length))
+                        if not isinstance(body, dict) or not isinstance(body.get('snapshot'), str):
+                            return handler._err("invalid snapshot", 400)
+                    except (ValueError, OSError):
+                        return handler._err("invalid reading request", 400)
+                    key = body['snapshot']
+                    if body.get('cancel') is True:
+                        readings.cancel(key)
+                        return handler._json({'cancelled': True})
+                    try:
+                        data = readings.generate(key)
+                    except BlockingIOError:
+                        return handler._err("上一条释读尚未结束", 409)
+                    except LookupError:
+                        return handler._err("本次检索已过期", 410)
+                    except FileNotFoundError:
+                        return handler._err("未找到本地模型或史料文件", 503)
+                    except Exception:
+                        logging.getLogger("desktop.http").warning("Local reading unavailable")
+                        return handler._err("本地释读未完成", 503)
+                    return handler._json(data)
                 if handler.path == "/api/desktop/search-history":
                     if handler.headers.get("Origin") != f"http://127.0.0.1:{handler.server.server_port}":
                         return handler._err("invalid origin", 403)
@@ -298,6 +330,7 @@ class DesktopServer:
         if self.closed:
             return
         self.closed = True
+        self.readings.close()
         if self.started:
             self.server.shutdown()
         self.server.server_close()
