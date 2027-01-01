@@ -1,11 +1,45 @@
 """Offline event-coverage check. Never upgrades a claim to verified fact."""
 import json
+import re
 
-from scripts.biography_context_probe import intent, supplement
+from scripts.biography_context_probe import intent, recipient_envoy, supplement
 from scripts.read_dispatch_pair import OUT, paired
 from search import punctuated, source_catalog
 from search.evidence_context import IDENTITY
 from search.polity_evidence import Sources, covered
+
+
+def check_claim(text, plan, events):
+    """Compare explicit recipient claims only. Never infer missing names."""
+    if not events:
+        return 'missing_event'
+    if plan[0] != 'recipient':
+        return 'unsupported_form'
+    sender, recipient = plan[1]
+    # Keep internal punctuation: a second assertion cannot silently join the first.
+    body = text.strip().rstrip('。')
+    if title := re.match(r'^《([^》]+)》(?:里|中)?', body):
+        if any(e['book_id'] not in source_catalog.book_ids(title[1]) for e in events):
+            return 'book_mismatch'
+        body = body[title.end():]
+    match = re.fullmatch(r'([㐀-鿿]{2,5}?)(?:派遣|派|遣)(?:了)?([㐀-鿿0-9]{1,12}?)'
+                         r'(?:去)?向([㐀-鿿]{2,5})(?:求救|求援)', body)
+    if not match:
+        return 'unsupported_form'
+    actor, envoy, target = map(source_catalog.normalize, match.groups())
+    if actor != sender or target != recipient:
+        return 'role_mismatch'
+    for event in events:
+        original = recipient_envoy(sender, recipient, event['quote'])
+        if not original:
+            return 'unresolved_envoy'
+        if envoy == original:
+            continue
+        count = r'([零一二三四五六七八九十百千万两0-9]+)人$'
+        if re.sub(count, '', envoy) == re.sub(count, '', original):
+            return 'count_unconfirmed'
+        return 'envoy_unconfirmed'
+    return 'literal_match'
 
 
 def review(question, packet, answer, hits, sources):
@@ -19,21 +53,27 @@ def review(question, packet, answer, hits, sources):
     for claim in answer['claims']:
         citations = [refs[key] for key in claim['evidence_ids']]
         direct = {}
+        events = []
         for event in witnesses:
             if event['method'] != 'event':
                 continue
             same = [c for c in citations if all(c[k] == event[k] for k in IDENTITY)]
             parts = [r for item in same for r in item['ranges']]
             if all(covered(span, parts) for span in event['ranges']):
+                events.append(event)
                 direct[event['book_id']] = [item['id'] for item in same
                     if any(i == j and a < d and c < b for i, a, b in item['ranges']
                            for j, c, d in event['ranges'])]
         missing = [name for name in names if not set(source_catalog.book_ids(name)) & direct.keys()]
         repeat = source_catalog.normalize(claim['text']) == source_catalog.normalize(question)
-        rows.append(dict(text=claim['text'], direct=direct, missing=missing, repeated_question=repeat))
+        rows.append(dict(text=claim['text'], direct=direct, missing=missing, repeated_question=repeat,
+                         check='question_echo' if repeat else check_claim(claim['text'], plan, events)))
     eligible = [r for r in rows if not r['repeated_question']]
     status = 'event_present' if eligible and all(not r['missing'] for r in eligible) else 'needs_review'
-    return dict(status=status, rows=rows)
+    supported = (status == 'event_present' and answer.get('status') == 'answer'
+                 and all(r['check'] == 'literal_match' for r in rows))
+    return dict(status=status, claim_status='literal_match' if supported else 'needs_review',
+                rows=rows)
 
 
 def main():
@@ -51,7 +91,7 @@ def main():
             answer = json.loads((OUT / f'{tag}-answer.json').read_bytes())
             report[tag] = review(question, packet, answer, snapshot['hits'], sources)
             print(tag, report[tag])
-        (OUT / 'event-review.json').write_text(json.dumps(report, ensure_ascii=False, indent=2),
+        (OUT / 'claim-review.json').write_text(json.dumps(report, ensure_ascii=False, indent=2),
                                                encoding='utf8')
 
 

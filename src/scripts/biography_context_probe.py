@@ -24,10 +24,10 @@ def intent(question):
     return None
 
 
-def recipient_match(sender, recipient, sentence):
+def recipient_envoy(sender, recipient, sentence):
     """Locate a reported appeal, never infer the recipient from a nearby name."""
     if any(ch in sentence for ch in '「」『』'):
-        return False
+        return None
     clauses = [normalize(c) for c in re.split(r'[，。；：]', sentence)]
     # A shortened name is only used inside the corresponding biography.
     subject = rf'(?:{re.escape(sender)}|{re.escape(sender[1:])})'
@@ -47,8 +47,12 @@ def recipient_match(sender, recipient, sentence):
         if address and address.endswith(recipient):
             title = address[:-len(recipient)]
             if not title or re.fullmatch(r'.{0,4}(?:相|太守|刺史|将军|王|公|侯)', title):
-                return True
-    return False
+                return action[2].removesuffix('出')
+    return None
+
+
+def recipient_match(sender, recipient, sentence):
+    return bool(recipient_envoy(sender, recipient, sentence))
 
 
 def matches(plan, sentence):
