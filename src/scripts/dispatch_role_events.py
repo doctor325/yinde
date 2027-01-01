@@ -30,7 +30,7 @@ def _named(text, start, request, response):
 def _kin(text, start, request, response):
     action = re.fullmatch(
         r'([㐀-鿿]{2,4})時為[㐀-鿿]{2,8}，([㐀-鿿]{1,2})(?:力弱食盡|被圍|危急)，'
-        r'(?:使|遣)其(?:小女|長女|女|子)([㐀-鿿]{1,2})求[救援][于於]([㐀-鿿]{1,3})及'
+        r'(?:使|遣)其(?P<kin>小女|長女|女|子)([㐀-鿿]{1,2})求[救援][于於]([㐀-鿿]{1,3})及'
         r'(?:[㐀-鿿]{0,5}?(?:郎將|將軍|太守|刺史))?([㐀-鿿]{2,4})。', request)
     relief = re.fullmatch(
         r'([㐀-鿿]{1,2}?)(?:即|乃|遂)?遣子([㐀-鿿]{1,2})率[兵眾軍][一二三四五六七八九十百千萬人]*'
@@ -38,13 +38,13 @@ def _kin(text, start, request, response):
     opening = re.match(r'\s*([㐀-鿿]{2,4})，字', text[:start])
     if not action or not relief or not opening:
         return None
-    first, actor, envoy, short, second = map(normalize, action.groups())
+    first, actor, kin, envoy, short, second = map(normalize, action.groups())
     commander, general, joined, rescued = map(normalize, relief.groups())
     person = normalize(opening[1])
     if (first != joined or first[1:] != short or rescued != actor or general == envoy
             or actor != person[1:] or commander != second[1:] or len({actor, commander, short}) != 3):
         return None
-    return dict(actor=person, envoy=envoy, recipients=[first, second], responder=second,
+    return dict(actor=person, kin=kin, envoy=envoy, recipients=[first, second], responder=second,
                 general=general, opening=opening.span(1))
 
 
