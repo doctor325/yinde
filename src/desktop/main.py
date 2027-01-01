@@ -33,6 +33,7 @@ def main(argv=None):
     parser.add_argument("--smoke-test", action="store_true", help="运行真实窗口自动验收后退出")
     parser.add_argument("--check-search", help="从真实窗口的搜索框提交一条问题后退出")
     evidence = parser.add_mutually_exclusive_group()
+    evidence.add_argument("--expected-reading", help="检查本地释读、出处高亮和返回，填写预期引文片段")
     evidence.add_argument("--expected-reason", help="点开理由与建议，核对指定原句片段后返回")
     evidence.add_argument("--expected-instrument", help="在指定结果卡点开所用器物并核对原文，再返回搜索")
     evidence.add_argument("--expected-appointment", help="核对任命原句并返回")
@@ -51,6 +52,8 @@ def main(argv=None):
         parser.error("--expected-appointment 需提供原句并与 --check-search 一起使用")
     if (args.expect_reversed or args.parallel_chunk is not None) and not args.expected_appointment:
         parser.error("任命方向和同句对照需与 --expected-appointment 一起使用")
+    if args.expected_reading is not None and (not args.expected_reading.strip() or not args.check_search):
+        parser.error("--expected-reading 需指定引文并与 --check-search 一起使用")
     if args.expected_reason is not None and (not args.expected_reason.strip() or args.check_search is None):
         parser.error("--expected-reason 需提供理由片段并与 --check-search 一起使用")
     if args.expected_instrument is not None and (not args.expected_instrument.strip() or args.check_search is None):
@@ -157,7 +160,7 @@ def main(argv=None):
                               changed:box().textContent.includes('懋功'),search_ms};
                     })().catch(error=>({error:String(error)}))"""
                 elif args.check_search is not None:
-                    script = r"""(async ([query, expected, instrument, reason, appointment, reverse, parallel]) => {
+                    script = r"""(async ([query, expected, instrument, reason, appointment, reverse, parallel, reading]) => {
                       const until = async (ready) => {
                         const deadline = Date.now() + 90000;
                         while (!ready()) {
@@ -190,6 +193,31 @@ def main(argv=None):
                         status: cards.length ? 'results' : box().textContent.trim()};
                       result.preview_ms = previewMs;
                       result.preview_ids = previewIds;
+                      if (reading) {
+                        result.search_ms = Math.round(performance.now() - start);
+                        const panel = () => box()?.querySelector('[data-reading]');
+                        if (!panel()) return {...result, error: '未返回释读快照'};
+                        await until(() => !panel()?.querySelector('button'));
+                        result.reading_ms = Math.round(performance.now() - start);
+                        result.reading_text = panel().textContent.trim().slice(0, 600);
+                        const simplify = value => window.YindeEngine?.dualText?.simplify(value)?.text || value;
+                        const link = [...panel().querySelectorAll('a')].find(a =>
+                          simplify(a.closest('p')?.nextElementSibling?.textContent || '').includes(simplify(reading)));
+                        if (!link) return {...result, error: '未找到对应原句的释读引用'};
+                        const original = location.hash;
+                        const summary = panel().textContent;
+                        link.click();
+                        const mark = () => document.querySelector('.punctuated-body .punctuated-match');
+                        const back = () => document.querySelector('#readerBack:not([hidden])');
+                        await until(() => mark() && back());
+                        result.highlight = mark().textContent;
+                        result.reading_match = simplify(result.highlight).includes(simplify(reading));
+                        back().click();
+                        await until(() => panel()?.querySelector('strong'));
+                        result.returned = location.hash === original && panel().textContent === summary &&
+                          document.querySelector('#punctuatedSearchQuery')?.value === query;
+                        return result;
+                      }
                       if (instrument || reason || appointment) {
                         result.search_ms = Math.round(performance.now() - start);
                         const card = cards[rank - 1];
@@ -247,7 +275,7 @@ def main(argv=None):
                       }
                       return result;
                     })(""" + json.dumps([args.check_search, args.expected_chunk, args.expected_instrument, args.expected_reason,
-                                         args.expected_appointment, args.expect_reversed, args.parallel_chunk]) + ").catch(error => ({error: String(error)}))"
+                                         args.expected_appointment, args.expect_reversed, args.parallel_chunk, args.expected_reading]) + ").catch(error => ({error: String(error)}))"
                 else:
                     script = """(async () => {
                   const until = async (predicate, timeout = 30000) => {
@@ -397,6 +425,8 @@ def main(argv=None):
                         required.add('punctuated_evidence_pipeline')
                 if args.check_search is not None:
                     required = {"expected_in_top_five", "evidence_search"}
+                    if args.expected_reading:
+                        required.update({"reading_match", "returned"})
                     if args.expected_reason:
                         required.update({"reason_match", "returned"})
                     if args.expected_appointment:
@@ -452,6 +482,8 @@ def main(argv=None):
                 smoke["semantic_worker_stopped"] = False
                 smoke["completed"] = False
             report = "window-search.json" if args.check_search is not None else "window-smoke.json"
+            if args.expected_reading:
+                report = "window-reading.json"
             if args.check_spelling:
                 report = "window-spelling.json"
             (state / report).write_text(json.dumps(smoke, ensure_ascii=False, indent=2), encoding="utf-8")
