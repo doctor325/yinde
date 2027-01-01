@@ -9,6 +9,7 @@ import sqlite3
 import time
 from uuid import uuid4
 
+from scripts.dispatch_display import STYLE, findings
 from search import local_rag, punctuated
 from search.local_evidence_reader import ROOT, LocalReader
 from search.polity_evidence import Sources
@@ -19,13 +20,17 @@ def render(report):
     body = ['<!doctype html><html lang="zh-Hans"><meta charset="utf-8">',
             '<meta name="viewport" content="width=device-width, initial-scale=1">',
             '<title>引得 · 本地史料释读</title>',
-            '<style>body{max-width:48rem;margin:2rem auto;padding:0 1rem;font:1rem/1.65 system-ui}'
-            'blockquote{white-space:pre-wrap;margin:1rem 0}article{padding:.5rem 0;border-top:1px solid #ccc}'
-            'article:target{background:#fff3cc}</style><h1>引得 · 本地史料释读</h1>']
+            f'<style>{STYLE}</style><header>'
+            '<a href="#reading">↑ 返回释读</a><b>引得 · 本地史料释读</b></header><main id="reading">']
     for row in report['results']:
         body.append(f"<section><h2>{escape(row['question'])}</h2>")
         if answer := row.get('answer'):
-            if 'verified_support' in answer:
+            review = row.get('review', {})
+            audited = 'claim_status' in review
+            if audited:
+                body.append(findings(review, evidence))
+                body.append('<details><summary>查看模型草稿与引用</summary>')
+            elif 'verified_support' in answer:
                 heading = {'answer': '史料作答', 'correction': '史料纠正问句',
                            'partial': '史料支持部分作答', 'insufficient': '关键证据缺失'}
                 body.append(f"<p>{heading[answer['status']]}</p>")
@@ -36,6 +41,8 @@ def render(report):
             for claim in answer['claims']:
                 citations = ' '.join(f'<a href="#{key}">[{key}]</a>' for key in claim['evidence_ids'])
                 body.append(f"<p>{escape(claim['text'])} {citations}</p>")
+            if audited:
+                body.append('</details>')
             for rejected in answer.get('rejected_claims', ()):
                 if missing_books := rejected.get('missing_books'):
                     titles = '、'.join(f'《{escape(name)}》' for name in missing_books)
@@ -70,14 +77,14 @@ def render(report):
         body.append(f'<article id="{ref["id"]}"><h3>{ref["id"]} · {title} · {layer}{note}</h3>'
                     f'<p>{heading} · {edition} · 修订 {ref["revision_id"]} · 原文块 {block} 字符 {start}–{end}</p>'
                     f'<blockquote>{escape(quote)}</blockquote>')
-        related = [item for item in evidence if item is not ref and set(item['ranks']).intersection(ref['ranks'])]
+        related = [item for item in evidence if item is not ref and set(item.get('ranks', ())).intersection(ref.get('ranks', ()))]
         if related:
             links = ' '.join(f'<a href="#{item["id"]}">[{item["id"]}]</a>' for item in related)
             body.append(f'<p>同一搜索结果的附带材料 {links}</p>')
         if source.startswith('https://'):
             body.append(f'<p><a href="{source}">查看固定版本</a></p>')
         body.append('</article>')
-    body.append('</html>')
+    body.append('</main></html>')
     return '\n'.join(body)
 
 
@@ -165,7 +172,10 @@ def main():
                             break
                         try:
                             row['answer'] = local_rag.resolve_answer(row['output'], question, packet, sources)
-                        except ValueError as exc:
+                            from scripts.review_dispatch_pair import review
+                            row['review'] = review(question, packet, row['answer'], saved['hits'], sources)
+                        except (ValueError, KeyError) as exc:
+                            row.pop('answer', None)
                             row['error'] = str(exc)
             except (RuntimeError, OSError, ValueError, KeyError) as exc:
                 report['startup_error'] = f'{type(exc).__name__} · {exc}'

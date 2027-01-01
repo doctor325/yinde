@@ -95,6 +95,7 @@ def review(question, packet, answer, hits, sources):
 
 
 def main():
+    from scripts.local_rag_pilot import render
     saved = json.loads((OUT / 'inputs.json').read_bytes())
     with punctuated.connect() as lib:
         sources = Sources(None, lib, {})
@@ -108,7 +109,10 @@ def main():
                          == packet['hit_ids']]
             answer = json.loads((OUT / f'{tag}-answer.json').read_bytes())
             report[tag] = review(question, packet, answer, snapshot['hits'], sources)
-            print(tag, report[tag])
+            row = dict(question=question, answer=answer, review=report[tag])
+            html = render(dict(packet=packet, results=[row]))
+            (OUT / f'{tag}-reading.html').write_text(html, encoding='utf8')
+            print(tag, report[tag]['claim_status'])
         (OUT / 'dispatch-diagnosis.json').write_text(json.dumps(report, ensure_ascii=False, indent=2),
                                                encoding='utf8')
 
