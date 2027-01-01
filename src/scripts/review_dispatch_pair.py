@@ -4,6 +4,7 @@ import re
 
 from scripts.biography_context_probe import intent, recipient_envoy, supplement
 from scripts.dispatch_diagnosis import claim_parts, explain
+from scripts.dispatch_supplement import detail_for
 from search import punctuated, source_catalog
 from search.evidence_context import IDENTITY
 from search.polity_evidence import Sources, covered
@@ -70,6 +71,12 @@ def review(question, packet, answer, hits, sources):
         repeat = source_catalog.normalize(claim['text']) == source_catalog.normalize(question)
         check = 'question_echo' if repeat else check_claim(claim['text'], plan, events)
         detail = explain(plan, claim['text'], events, citations, books, check)
+        if (check == 'missing_event' and plan[0] == 'recipient' and len(books) == 1
+                and detail['result'] == 'insufficient' and answer.get('status') == 'answer'):
+            linked = detail_for(question, claim['text'], [c for c in citations if c['book_id'] in books], sources)
+            if linked:
+                detail = linked
+                check = linked['label']
         rows.append(dict(text=claim['text'], direct=direct, missing=missing, repeated_question=repeat,
                          check=check, detail=detail))
     eligible = [r for r in rows if not r['repeated_question']]
@@ -81,7 +88,8 @@ def review(question, packet, answer, hits, sources):
         verdict = 'conflict'
     elif supported:
         verdict = 'equivalent' if 'equivalent' in results else 'literal_match'
-    elif eligible and all(r['detail'].get('field') in ('envoy_list', 'family_appeal') for r in eligible):
+    elif eligible and all(r['detail']['result'] == 'partial' and r['detail'].get('field') in
+                          ('envoy_list', 'family_appeal', 'linked_appeal') for r in eligible):
         verdict = 'partial'
     elif status != 'event_present' or 'insufficient' in results:
         verdict = 'insufficient'

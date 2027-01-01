@@ -23,7 +23,8 @@ def main():
         'search.execution_recall','search.colloquial_advocacy','search.speech_turns',
         'search.polity_evidence','search.attested_places','api.main','desktop.runtime','desktop.main',
         'desktop.readings','search.local_evidence_reader','search.local_rag','search.source_catalog',
-        'scripts.biography_context_probe','scripts.review_dispatch_pair','scripts.dispatch_diagnosis']
+        'scripts.biography_context_probe','scripts.review_dispatch_pair','scripts.dispatch_diagnosis',
+        'scripts.dispatch_role_events','scripts.dispatch_supplement']
  rows=[]
  for name in names:
   source=root/'src'/Path(*name.split('.')).with_suffix('.py')

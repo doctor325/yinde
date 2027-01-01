@@ -1,12 +1,11 @@
 """Offline dispatch audit from actual desktop packets. No model runs during replay."""
 import json
-import re
 import sys
 
 from scripts import audit_dispatch_independent as audit
-from scripts.biography_context_probe import intent, normalize
-from scripts.dispatch_diagnosis import claim_parts
-from scripts.dispatch_role_events import extract, assess
+from scripts.biography_context_probe import normalize
+from scripts.dispatch_supplement import classify, recover, opening_anchor
+from scripts.dispatch_role_events import extract
 from search import punctuated
 from search.polity_evidence import Sources
 
@@ -14,61 +13,22 @@ OUT = audit.OUT.with_name('dispatch-independent-06')
 QUESTIONS = ('《晋书》里荀崧派谁向周访求救？', '《晋书》里周访派谁向荀崧求救？')
 
 
-def recover(ref, sources):
-    """Allow only an opening identity outside the cited span. Both actions must be cited."""
-    sources.check(ref)
-    if len(ref['ranges']) != 1 or ref['layer'] != 'body':
-        return []
-    block, start, end = ref['ranges'][0]
-    page, blocks = sources.page(ref['page_id'])
-    part = blocks[block]
-    if (part['kind'] != 'body' or ref['title'] != page['title']
-            or not 0 <= start <= 1024 or not re.search('遣|使', ref['quote'])):
-        return []
-    # Use the original prefix for extraction, then reject any uncited action.
-    full = dict(ref, ranges=[[block, 0, end]], quote=part['text'][:end])
-    events = []
-    for event in extract(full):
-        if 'identity' not in event or event['request'][1] < start or event['response'][2] > end:
-            continue
-        _, a, b = event['identity']
-        if b > start or normalize(ref['heading']) != event['actor']:
-            continue
-        if not re.match(r'\s*[㐀-鿿]{2,4}，字', part['text'][:start]):
-            continue
-        event['supplement'] = dict(page_id=page['page_id'], revision_id=page['revision_id'],
-                                   source_sha256=page['source_sha256'], ranges=[[block, a, b]],
-                                   quote=part['text'][a:b], book_id=page['book_id'])
-        sources.check(event['supplement'])
-        events.append(event)
-    return events
-
-
-def classify(question, claim, events):
-    """Label the action, not the truth of every detail or the speaker's intent."""
-    plan = intent(question)
-    books, _ = claim_parts(question)
-    titles, body = claim_parts(claim)
-    if (not plan or plan[0] != 'recipient' or len(books) != 1 or (titles and titles != books)
-            or len(events) != 1):
-        return None
-    event = events[0]
-    if normalize(event['title'].split('/')[0]) != normalize(books[0]):
-        return None
-    sender, target = plan[1]
-    text = normalize(body)
-    if not re.fullmatch('[㐀-鿿0-9，, ]+', body):
-        return None
-    if sender == event['actor'] and target in event['recipients']:
-        if text == sender + '派其' + event['kin'] + event['envoy'] + '向' + target + '求救':
-            return 'envoy_with_supplement'
-    if sender == event['responder'] and target == event['actor']:
-        action = re.escape(sender) + '派遣?其子' + re.escape(event['general'])
-        if re.fullmatch(action + r'率兵[一二三四五六七八九十百千万零0-9]+人(?:会|与)' +
-                        re.escape(event['recipients'][0]) + r'(?:会合)?(?:共同)?救(?:援)?' + re.escape(target), text):
-            return 'relief_only'
-    result = assess(question, '《' + books[0] + '》' + body, events)
-    return result['label'] if result else None
+def boundaries():
+    with punctuated.connect() as db:
+        sources = Sources(None, db, {})
+        page, blocks = sources.page(22606)
+        assert int(page['revision_id']) == 2645530
+        base = json.loads((OUT / '0/result.json').read_bytes())['evidence'][0]
+        for idx, expected in [(29, '范汪'), (35, '劉惔'), (37, '張憑')]:
+            text = blocks[idx]['text']
+            ref = dict(base, heading=expected, ranges=[[idx, 15, 30]], quote=text[15:30])
+            assert opening_anchor(ref, sources)['quote'] == expected
+            assert not opening_anchor(dict(ref, heading='荀崧'), sources)
+        for idx, parent in [(25, '荀崧'), (31, '范汪')]:
+            text = blocks[idx]['text']
+            ref = dict(base, heading=parent, ranges=[[idx, 15, 30]], quote=text[15:30])
+            assert not opening_anchor(ref, sources)
+        print('Three independent openings, mismatched titles and two child biographies passed')
 
 
 def controls():
@@ -93,6 +53,57 @@ def controls():
                 continue
             raise AssertionError('changed citation accepted')
         print('Source, claim and direction controls passed')
+
+
+def desktop_cards():
+    """Render the actual Python review payload with the desktop card function."""
+    import subprocess
+    from scripts.review_dispatch_pair import review
+    cards = []
+    with punctuated.connect() as db:
+        sources = Sources(None, db, {})
+        for i, q in enumerate(QUESTIONS):
+            folder = OUT / str(i)
+            saved = json.loads((folder / 'search.json').read_bytes())['found']
+            row = json.loads((folder / 'result.json').read_bytes())
+            assert saved['query'] == q
+            result = review(q, row, row['answer'], saved['hits'][:5], sources)
+            assert result['claim_status'] == ('partial', 'insufficient')[i], result
+            for item in result['rows']:
+                if item['repeated_question']:
+                    continue
+                d = item['detail']
+                assert d['label'] == ('envoy_with_supplement', 'relief_only')[i]
+                assert d['id'] == 'E1' and d['supplement']['quote'] == '荀崧'
+                for part in (d['request'], d['response']):
+                    block, a, b = part['focus']
+                    assert sources.page(22606)[1][block]['text'][a:b] == part['quote']
+            cards.append(dict(review=result, evidence=row['evidence'], answer=row['answer']))
+        wrong = dict(text='周访派抚向荀崧求救。', evidence_ids=['E1'])
+        changed = dict(row['answer'], claims=[wrong])
+        result = review(q, row, changed, saved['hits'][:5], sources)
+        assert result['claim_status'] == 'conflict'
+        cards.append(dict(review=result, evidence=row['evidence'], answer=changed))
+        changed['claims'] = [dict(wrong, evidence_ids=['E2'])]
+        assert review(q, row, changed, saved['hits'][:5], sources)['claim_status'] == 'insufficient'
+    script = r"""
+const fs=require('fs'),assert=require('node:assert/strict');
+const s=fs.readFileSync('frontend/punctuated_search.js','utf8');
+const render=new Function('qs','esc',
+  s.slice(s.indexOf('function punctuatedHitLink('),s.indexOf('function punctuatedDissuasionEvidence('))+
+  s.slice(s.indexOf('function desktopReadingHtml('),s.indexOf('function startDesktopReading('))+
+  ';return desktopReadingHtml')(x=>new URLSearchParams(x).toString(),String);
+JSON.parse(fs.readFileSync(0,'utf8')).forEach((row,i)=>{
+  const html=render(row,'#/search');
+  assert(html.includes(['求救使者与原文相符','未说明谁去求救','当成了求救使者'][i]));
+  assert(html.includes('程序补查') && html.includes('使其小女灌') && html.includes('訪即遣子撫'));
+  for(const range of ['4&end=6','404&end=436','436&end=454']){
+    assert.equal(html.split('#/punctuated/22606?block=23&start='+range+'&').length,2);
+  }
+});
+console.log('Saved claims, direction contrast and card ranges passed');
+"""
+    subprocess.run(['node', '-e', script], input=json.dumps(cards).encode(), check=True)
 
 
 def replay():

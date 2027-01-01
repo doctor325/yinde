@@ -421,13 +421,13 @@ function punctuatedSearchResults(result) {
 }
 function desktopReadingHtml(data, back) {
   const refs=new Map(data.evidence.map(ref=>[ref.id,ref]));
-  function links(ids,focus) {
+  function links(ids,focus,caption) {
     return ids.map(id=>{
       const ref=refs.get(id);
       if (!ref) return '';
       const parts=(focus?[focus]:ref.ranges).map(([block_index,start,end])=>({block_index,start,end}));
       const url=punctuatedHitLink({...ref,parts},back);
-      return '<a href="'+esc(url)+'">'+esc(ref.title)+' · '+esc(id)+'</a>';
+      return '<a href="'+esc(url)+'">'+esc(ref.title)+' · '+esc(caption || id)+'</a>';
     }).join('　');
   }
   const review=data.review, answer=data.answer;
@@ -438,7 +438,15 @@ function desktopReadingHtml(data, back) {
   for (const row of review.rows||[]) {
     const d=row.detail;
     if (d.result==='echo') continue;
-    if (d.field==='family_appeal') {
+    if (d.field==='linked_appeal') {
+      const note=d.label==='relief_only'?'草稿描述了出兵救援，未说明谁去求救。这两句不支持问题中的求救方向。':
+        d.label==='response_as_appeal'?'草稿把出兵救援的人当成了求救使者。':'求救使者与原文相符，派遣人身份由程序补查传首。';
+      notes.add('<p>'+note+'</p><p>传首写作「'+esc(d.supplement.quote)+'」。'+
+        links([d.id],d.supplement.ranges[0],'程序补查')+'</p>');
+      for (const [label,part] of [['求救',d.request],['救援',d.response]]) {
+        notes.add('<p>'+label+'　'+links([d.id],part.focus)+'</p><blockquote>'+esc(part.quote)+'</blockquote>');
+      }
+    } else if (d.field==='family_appeal') {
       const anchor=d.identity;
       if (anchor) notes.add('<p>同段前文出现全名 '+esc(d.sender)+'。查看前文　'+
         links([anchor.id],anchor.focus)+'</p><blockquote>'+esc(anchor.quote)+'</blockquote>');
