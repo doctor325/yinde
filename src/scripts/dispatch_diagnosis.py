@@ -99,12 +99,49 @@ def place_details(body, place, events):
     return dict(result=result, by_source=rows)
 
 
+def paired_envoys(plan, body, citations, books):
+    """Compare a single named envoy claim with a list in the recipient's biography."""
+    sender, target = plan[1]
+    claim = re.fullmatch(re.escape(sender) + r'派([㐀-鿿]{2,4})向' + re.escape(target) + r'求[援救]', body)
+    if not claim or len(books) != 1:
+        return None
+    matches = []
+    for ref in citations:
+        head = normalize(ref['heading'].strip())
+        if (ref['book_id'] not in books or ref['layer'] != 'body' or head not in (sender, target)
+                or not quotes_balanced(ref['quote'])):
+            continue
+        actor = sender if head == target else target
+        for start, end in units(ref['quote']):
+            sentence = ref['quote'][start:end].strip()
+            if any(ch in sentence for ch in '「」『』') or not sentence.endswith(('。', '；')):
+                continue
+            parts = re.split('[，。；]', sentence)
+            for prev, part in zip(parts, parts[1:]):
+                if not re.fullmatch(re.escape(actor) + r'(?:以.{1,5}叛|被围|危急|告急|败)?', normalize(prev)):
+                    continue
+                action = re.fullmatch(r'(?:潛|潜|乃|遂)?遣([㐀-鿿]{2,4}(?:、[㐀-鿿]{2,4}?)+)'
+                                      r'(?:間道|间道)?求[救援][于於]([㐀-鿿]{1,5})', part)
+                if not action or normalize(action[2]) not in (head, head[1:]):
+                    continue
+                envoys = action[1].split('、')
+                if normalize(claim[1]) not in map(normalize, envoys):
+                    continue
+                matches.append(dict(result='partial' if actor == sender else 'role_mismatch',
+                                    field='envoy_list', sender=actor, recipient=head,
+                                    envoys=envoys, evidence=dict(id=ref['id'], quote=sentence)))
+    return matches[0] if len(matches) == 1 else None
+
+
 def explain(plan, text, events, citations, books, check):
     if check == 'question_echo':
         return dict(result='echo')
     _, body = claim_parts(text)
     if not events:
         if plan[0] == 'recipient':
+            pair = paired_envoys(plan, body, citations, books)
+            if pair:
+                return pair
             mismatch = action_conflict(plan, body, citations, books)
             if mismatch:
                 return dict(result='action_conflict', evidence=mismatch)

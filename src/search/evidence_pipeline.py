@@ -102,6 +102,16 @@ def parse(query, *, include_activity=True):
     text=zh.to_simplified(query)
     if include_activity and (activity_plan := _activity_plan(text)):
         return activity_plan
+    appeal = re.fullmatch(r'《([^》]+)》(?:里|中)?[，,]?([㐀-鿿]{2,4}?)派谁向([㐀-鿿]{2,4})(求救|求援|请援)[？?]?', text.strip())
+    if appeal and len(ids := source_catalog.book_ids(appeal[1])) == 1:
+        p = R.plan(appeal[2])
+        clues = [dict(text=name, forms=[S.normalize(name)], scope_titles=[])
+                 for name in (appeal[2], appeal[3])]
+        # Both names are retrieval anchors. Co-occurrence cannot establish direction.
+        p.update(clues=clues, subject=clues[:1], constraints=clues[1:], answer_slots=[],
+                 relation_groups=[], general_departure=None, unsupported=True, pipeline_version=VERSION,
+                 appeal_query=dict(sender=appeal[2], recipient=appeal[3], book=ids[0], action=appeal[4]))
+        return p
     if campaign := campaign_recall.parse(text):
         p = R.plan(campaign['person'])
         clues = [dict(text=term, forms=[S.normalize(term)], scope_titles=[])
@@ -764,6 +774,13 @@ def evaluate(query,conn,dense,batches,book=None,rerank=None,*,activity_places=()
     channels=(('attached_event',attached_events),('biography_context',biography_context),
               ('semantic',dense),('lexical',literal),('relation',relation_ranked),
               ('biography',biography),('annal_event',event_hits),('grounded',fallback))
+    if (appeal := p.get('appeal_query')) and book in (None, '', appeal['book']):
+        pair = appeal['sender'] + ' ' + appeal['recipient']
+        paired = S.lexical(conn, pair, appeal['book'], page_size=CHANNEL_LIMIT)['hits']
+        leads = [h for h in paired if h['chunk']['layer'] == 'body'
+                 and re.search(r'遣.{1,24}(?:求救|求援|请援|乞师)', S.normalize(h['chunk']['text_orig']))]
+        if leads:
+            channels = (('appeal_context', leads), *channels)
     if (campaign := p.get('compact_campaign')) and (outcomes := campaign_recall.candidates(conn, campaign, subject)):
         channels = (('campaign_outcome', outcomes), *channels)
     if activity_hits:

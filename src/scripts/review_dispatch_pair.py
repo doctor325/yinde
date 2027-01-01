@@ -81,6 +81,8 @@ def review(question, packet, answer, hits, sources):
         verdict = 'conflict'
     elif supported:
         verdict = 'equivalent' if 'equivalent' in results else 'literal_match'
+    elif eligible and all(r['detail'].get('field') == 'envoy_list' for r in eligible):
+        verdict = 'partial'
     elif status != 'event_present' or 'insufficient' in results:
         verdict = 'insufficient'
     elif 'unparsed' in results:

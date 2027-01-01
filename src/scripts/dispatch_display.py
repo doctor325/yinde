@@ -37,6 +37,11 @@ def findings(review, evidence):
             continue
         if d['result'] in ('literal_match', 'equivalent'):
             lines.append(f"<p>{escape(row['text'])}</p>")
+        elif d.get('field') == 'envoy_list':
+            note = '草稿颠倒了双方。' if d['result'] == 'role_mismatch' else '草稿未列全使者。'
+            lines.append(f"<p>原文记载{escape(d['sender'])}派{escape('、'.join(d['envoys']))}向"
+                         f"{escape(d['recipient'])}求援。{note} {links([d['evidence']['id']])}</p>"
+                         f"<blockquote>{escape(d['evidence']['quote'])}</blockquote>")
         elif d['result'] == 'action_conflict':
             ref = d['evidence']
             lines.append(f"<p>原文记载送去做人质，不能据此认定为求救。{links([ref['id']])}</p>"

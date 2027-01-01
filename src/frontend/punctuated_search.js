@@ -438,7 +438,11 @@ function desktopReadingHtml(data, back) {
   for (const row of review.rows||[]) {
     const d=row.detail;
     if (d.result==='echo') continue;
-    if (d.result==='action_conflict')
+    if (d.field==='envoy_list')
+      notes.add('<p>原文记载'+esc(d.sender)+'派'+esc(d.envoys.join('、'))+'向'+esc(d.recipient)+'求援。'+
+        (d.result==='role_mismatch'?'草稿颠倒了双方。':'草稿未列全使者。')+'</p><blockquote>'+
+        esc(d.evidence.quote)+'</blockquote>'+links([d.evidence.id]));
+    else if (d.result==='action_conflict')
       notes.add('<p>原文记载送去做人质，不能据此认定为求救。</p><blockquote>'+esc(d.evidence.quote)+'</blockquote>'+links([d.evidence.id]));
     else if (d.result==='count_conflict')
       notes.add('<p>原文为 '+esc(String(d.cited))+' 人，回答写成 '+esc(String(d.stated))+' 人。</p>');
