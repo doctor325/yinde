@@ -4,6 +4,7 @@ import re
 
 from scripts.biography_context_probe import intent, recipient_envoy, supplement
 from scripts.read_dispatch_pair import OUT, paired
+from scripts.dispatch_diagnosis import claim_parts, explain
 from search import punctuated, source_catalog
 from search.evidence_context import IDENTITY
 from search.polity_evidence import Sources, covered
@@ -13,15 +14,16 @@ def check_claim(text, plan, events):
     """Compare explicit recipient claims only. Never infer missing names."""
     if not events:
         return 'missing_event'
+    titles, body = claim_parts(text)
+    if titles:
+        cited = {event['book_id'] for event in events}
+        scopes = [set(source_catalog.book_ids(title)) for title in titles]
+        if not cited <= set().union(*scopes) or any(not cited & scope for scope in scopes):
+            return 'book_mismatch'
     if plan[0] != 'recipient':
         return 'unsupported_form'
     sender, recipient = plan[1]
-    # Keep internal punctuation: a second assertion cannot silently join the first.
-    body = text.strip().rstrip('。')
-    if title := re.match(r'^《([^》]+)》(?:里|中)?', body):
-        if any(e['book_id'] not in source_catalog.book_ids(title[1]) for e in events):
-            return 'book_mismatch'
-        body = body[title.end():]
+    # Internal punctuation remains part of the claim.
     match = re.fullmatch(r'([㐀-鿿]{2,5}?)(?:派遣|派|遣)(?:了)?([㐀-鿿0-9]{1,12}?)'
                          r'(?:去)?向([㐀-鿿]{2,5})(?:求救|求援)', body)
     if not match:
@@ -49,6 +51,7 @@ def review(question, packet, answer, hits, sources):
         return dict(status='not_applicable')
     witnesses = supplement(question, hits, sources, 'event')
     refs = {item['id']: sources.check(item) for item in packet['evidence']}
+    books = {bid for name in names for bid in source_catalog.book_ids(name)}
     rows = []
     for claim in answer['claims']:
         citations = [refs[key] for key in claim['evidence_ids']]
@@ -66,13 +69,28 @@ def review(question, packet, answer, hits, sources):
                            for j, c, d in event['ranges'])]
         missing = [name for name in names if not set(source_catalog.book_ids(name)) & direct.keys()]
         repeat = source_catalog.normalize(claim['text']) == source_catalog.normalize(question)
+        check = 'question_echo' if repeat else check_claim(claim['text'], plan, events)
+        detail = explain(plan, claim['text'], events, citations, books, check)
         rows.append(dict(text=claim['text'], direct=direct, missing=missing, repeated_question=repeat,
-                         check='question_echo' if repeat else check_claim(claim['text'], plan, events)))
+                         check=check, detail=detail))
     eligible = [r for r in rows if not r['repeated_question']]
     status = 'event_present' if eligible and all(not r['missing'] for r in eligible) else 'needs_review'
     supported = (status == 'event_present' and answer.get('status') == 'answer'
-                 and all(r['check'] == 'literal_match' for r in rows))
-    return dict(status=status, claim_status='literal_match' if supported else 'needs_review',
+                 and all(r['detail']['result'] in ('literal_match', 'equivalent') for r in eligible))
+    results = {r['detail']['result'] for r in eligible}
+    if results & {'action_conflict', 'count_conflict', 'role_mismatch', 'book_mismatch'}:
+        verdict = 'conflict'
+    elif supported:
+        verdict = 'equivalent' if 'equivalent' in results else 'literal_match'
+    elif status != 'event_present' or 'insufficient' in results:
+        verdict = 'insufficient'
+    elif 'unparsed' in results:
+        verdict = 'unparsed'
+    elif 'partial' in results:
+        verdict = 'partial'
+    else:
+        verdict = 'needs_review'
+    return dict(status=status, claim_status=verdict,
                 rows=rows)
 
 
@@ -91,7 +109,7 @@ def main():
             answer = json.loads((OUT / f'{tag}-answer.json').read_bytes())
             report[tag] = review(question, packet, answer, snapshot['hits'], sources)
             print(tag, report[tag])
-        (OUT / 'claim-review.json').write_text(json.dumps(report, ensure_ascii=False, indent=2),
+        (OUT / 'dispatch-diagnosis.json').write_text(json.dumps(report, ensure_ascii=False, indent=2),
                                                encoding='utf8')
 
 
