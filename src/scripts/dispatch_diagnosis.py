@@ -133,12 +133,65 @@ def paired_envoys(plan, body, citations, books):
     return matches[0] if len(matches) == 1 else None
 
 
+def family_appeal(plan, text, citations, books):
+    """Check kinship and destination in one cited paragraph, not short-name identity."""
+    sender, target = plan[1]
+    if len(books) != 1 or sender == target:
+        return None
+    claim = re.fullmatch(r'(?:根据史料，)?' + re.escape(sender) + r'向' + re.escape(target)
+                         + r'求[援救]的是(?:他的)?儿子([㐀-鿿]{1,2})', text.rstrip('。'))
+    if not claim:
+        return None
+
+    def same_name(original, modern):
+        return normalize(original) == normalize(modern) or original == zh.to_traditional(modern)
+
+    matches = []
+    for ref in citations:
+        if ref['book_id'] not in books or ref['layer'] != 'body':
+            continue
+        for paragraph in ref['quote'].splitlines():
+            if any(c in paragraph for c in '「」『』“”"') or not quotes_balanced(paragraph):
+                continue
+            spans = units(paragraph)
+            for i, (a, b) in enumerate(spans):
+                sentence = paragraph[a:b].strip()
+                action = re.fullmatch(r'([㐀-鿿]{1,2}?)(?:大[敗败]|[敗败]|危急|被[圍围])，'
+                                      r'(?:入城固守，)?遣子([㐀-鿿]{1,2})求[救援][於于]([㐀-鿿]{2,5})。', sentence)
+                if not action or not same_name(action[1], sender[1:]) or not same_name(action[3], target):
+                    continue
+                if not same_name(action[2], claim[1]):
+                    continue
+                if sender not in normalize(paragraph[:a]) and zh.to_traditional(sender) not in paragraph[:a]:
+                    continue
+                # Keep the response visible without treating its general as the envoy.
+                if i + 1 < len(spans):
+                    c, d = spans[i + 1]
+                    response = paragraph[c:d].strip()
+                    if re.fullmatch(re.escape(action[3][1:]) + r'使其[將将][㐀-鿿]{2,4}救之。', response):
+                        sentence += response
+                evidence = dict(id=ref['id'], quote=sentence)
+                # Only narrow links within one checked range, in source code points.
+                if len(ref.get('ranges', [])) == 1 and ref['quote'].count(sentence) == 1:
+                    block, lo, hi = ref['ranges'][0]
+                    start = lo + ref['quote'].index(sentence)
+                    if start + len(sentence) <= hi:
+                        evidence['focus'] = [block, start, start + len(sentence)]
+                matches.append(dict(result='partial', field='family_appeal', short=action[1],
+                                    sender=sender, envoy=action[2], recipient=action[3],
+                                    evidence=evidence))
+    return matches[0] if len(matches) == 1 else None
+
+
 def explain(plan, text, events, citations, books, check):
     if check == 'question_echo':
         return dict(result='echo')
     _, body = claim_parts(text)
     if not events:
         if plan[0] == 'recipient':
+            family = family_appeal(plan, text, citations, books)
+            if family:
+                return family
             pair = paired_envoys(plan, body, citations, books)
             if pair:
                 return pair
