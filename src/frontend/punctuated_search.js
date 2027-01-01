@@ -440,10 +440,11 @@ function desktopReadingHtml(data, back) {
     if (d.result==='echo') continue;
     if (d.field==='family_appeal') {
       const anchor=d.identity;
-      if (anchor) notes.add('<p>同段前文出现全名 '+esc(d.sender)+'。</p><blockquote>'+
-        esc(anchor.quote)+'</blockquote>'+links([anchor.id],anchor.focus));
+      if (anchor) notes.add('<p>同段前文出现全名 '+esc(d.sender)+'。查看前文　'+
+        links([anchor.id],anchor.focus)+'</p><blockquote>'+esc(anchor.quote)+'</blockquote>');
       notes.add('<p>原文写明遣子'+esc(d.envoy)+'向'+esc(d.recipient)+'求救。「'+esc(d.short)+
-        '」是否指'+esc(d.sender)+'仍需核对。</p><blockquote>'+esc(d.evidence.quote)+'</blockquote>'+links([d.evidence.id],d.evidence.focus));
+        '」是否指'+esc(d.sender)+'仍需核对。查看派遣原句　'+links([d.evidence.id],d.evidence.focus)+
+        '</p><blockquote>'+esc(d.evidence.quote)+'</blockquote>');
     } else if (d.field==='envoy_list')
       notes.add('<p>原文记载'+esc(d.sender)+'派'+esc(d.envoys.join('、'))+'向'+esc(d.recipient)+'求援。'+
         (d.result==='role_mismatch'?'草稿颠倒了双方。':'草稿未列全使者。')+'</p><blockquote>'+
