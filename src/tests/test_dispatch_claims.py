@@ -68,3 +68,28 @@ class DispatchDiagnosisTest(unittest.TestCase):
             self.assertEqual(check_claim('《甲书》中，甲乙派使者向丙丁求援',
                                          ('recipient', ('甲乙', '丙丁')), [dict(book_id='B')]),
                              'book_mismatch')
+
+    def test_each_edition_keeps_its_own_evidence(self):
+        from scripts.dispatch_diagnosis import place_details
+        a = dict(heading='甲乙', book_id='A', quote='丙丁守江州，乙遣王大郎夜出，求援於丙丁。')
+        b = dict(heading='甲乙', book_id='B', quote='乙復遣如江州告急，大郎先行。')
+        body = '甲乙守北城时派王大郎去江州求援'
+        for events in ([a, b], [b, a]):
+            details = place_details(body, '江州', events)
+            rows = {r['book']: r for r in details['by_source']}
+            self.assertEqual(rows['A']['destination'], 'via_garrison')
+            self.assertEqual(rows['A']['envoy'], 'explicit')
+            self.assertEqual(rows['B']['destination'], 'explicit')
+            self.assertEqual(rows['B']['envoy'], 'later_short_form_only')
+            self.assertNotIn('written', rows['B'])
+            self.assertTrue(all(r['scene_status'] == 'unverified' for r in rows.values()))
+        self.assertEqual(place_details(body, '江州', [b])['result'], 'unparsed')
+
+    def test_garrison_cannot_transfer_between_people(self):
+        from scripts.dispatch_diagnosis import place_details
+        for quote in ['丙丁守江州，乙遣王大郎出，求援於戊己。',
+                      '丙丁守江州，戊遣王大郎出，求援於丙丁。',
+                      '丙丁守江州，乙未遣王大郎出，求援於丙丁。']:
+            event = dict(heading='甲乙', book_id='B', quote=quote)
+            result = place_details('甲乙派王大郎去江州求援', '江州', [event])
+            self.assertEqual(result['result'], 'unparsed')

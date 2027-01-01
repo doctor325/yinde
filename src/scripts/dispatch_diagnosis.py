@@ -2,7 +2,7 @@
 import re
 
 from scripts.biography_context_probe import normalize, recipient_envoy
-from search import zh
+from search import local_rag, zh
 from search.evidence_context import units, quotes_balanced
 
 
@@ -47,6 +47,58 @@ def action_conflict(plan, text, citations, books):
     return None
 
 
+def place_details(body, place, events):
+    """Keep evidence local to each edition. Never promote a name mentioned later."""
+    rows = []
+    for event in events:
+        actor = normalize(event['heading'])
+        claim = re.fullmatch(re.escape(actor) + r'(?:守([㐀-鿿]{2,4})时)?派([㐀-鿿]{2,4})去'
+                             + re.escape(place) + r'求[援救]', body)
+        if not claim or len(actor) < 2:
+            continue
+        scene, name = claim.groups()
+        row = dict(book=event['book_id'], quote=event['quote'], heading=event['heading'],
+                   envoy='unresolved', destination='unresolved', sender='unresolved')
+        if 'ranges' in event:
+            row['href'] = local_rag.reader_href(event)
+        if scene:
+            row.update(scene=scene, scene_status='unverified')
+        rows.append(row)
+        clauses = re.split('[，；。]', event['quote'])
+        subjects = {actor, actor[1:]}
+        assignments = [(i, m) for i, clause in enumerate(clauses)
+                       if (m := re.fullmatch(r'(.{1,4}?)(?:復|复)?遣(.+)', clause))
+                       and normalize(m[1]) in subjects]
+        if len(assignments) != 1 or any(c in event['quote'] for c in '「」『』'):
+            continue
+        i, action = assignments[0]
+        row['sender'] = action[1]
+        row['assignment'] = clauses[i]
+        move = re.search(r'(?:如|赴|往|至|到|去)' + re.escape(place)
+                         + r'(?:求援|请师|乞师|告急|求救|请援)$', normalize(action[2]))
+        if move:
+            row['destination'] = 'explicit'
+        elif i and i + 1 < len(clauses):
+            post = re.fullmatch(r'(.+?)(?:以.{1,6})?(?:屯|驻|守)[於于]?' + re.escape(place),
+                                normalize(clauses[i - 1]))
+            appeal = re.fullmatch(r'(?:求援|请师|乞师|求救|请援)[于於](.{2,4})',
+                                  normalize(clauses[i + 1]))
+            if post and appeal and post[1].endswith(appeal[1]):
+                row['destination'] = 'via_garrison'
+                row['link'] = [clauses[i - 1], clauses[i + 1]]
+        if row['destination'] == 'unresolved':
+            continue
+        assigned = re.fullmatch(r'(?:[帳帐账]下之士)?(.{2,4}?)(?:夜.*|出.*|往.*|赴.*|如.*)?', action[2])
+        if assigned and (normalize(assigned[1]) == normalize(name)
+                         or assigned[1] == zh.to_traditional(name)):
+            row.update(envoy='explicit', written=assigned[1])
+        elif len(name) >= 3 and any(normalize(c).startswith(normalize(name[1:]))
+                                    for c in clauses[i + 1:]):
+            row['envoy'] = 'later_short_form_only'
+    result = 'partial' if any(r['envoy'] == 'explicit' for r in rows) else 'unparsed'
+    return dict(result=result, by_source=rows)
+
+
 def explain(plan, text, events, citations, books, check):
     if check == 'question_echo':
         return dict(result='echo')
@@ -62,24 +114,7 @@ def explain(plan, text, events, citations, books, check):
     if check in ('role_mismatch', 'book_mismatch'):
         return dict(result=check)
     if plan[0] == 'dispatch':
-        place = plan[1]
-        # Report only the envoy field. A second book may use an abbreviated
-        # name, and surrounding circumstances require separate evidence.
-        for e in events:
-            actor = normalize(e['heading'])
-            m = re.fullmatch(re.escape(actor) + r'(?:守[㐀-鿿]{2,4}时)?派([㐀-鿿]{2,4})去'
-                             + re.escape(place) + r'求[援救]', body)
-            if not actor or not m:
-                continue
-            name = m[1]
-            for part in e['quote'].split('，'):
-                assignment = re.fullmatch(r'(.{1,4}?)遣(?:[帳帐账]下之士)?(.{2,4}?)(?:夜.*|出.*|往.*|赴.*)?', part)
-                if not assignment or normalize(assignment[1]) not in (actor, actor[1:]):
-                    continue
-                written = assignment[2]
-                if normalize(written) == normalize(name) or written == zh.to_traditional(name):
-                    return dict(result='partial', field='envoy', value=written, source=e['book_id'])
-        return dict(result='unparsed')
+        return place_details(body, plan[1], events)
     sender, target = plan[1]
     originals = {recipient_envoy(sender, target, e['quote']) for e in events}
     if len(originals) != 1 or None in originals:
