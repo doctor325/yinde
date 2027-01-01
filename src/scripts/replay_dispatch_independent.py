@@ -3,7 +3,7 @@ import json
 
 from scripts.audit_dispatch_independent import OUT, CASES
 from scripts.review_dispatch_pair import review
-from scripts.dispatch_diagnosis import paired_envoys, family_appeal
+from scripts.dispatch_diagnosis import paired_envoys, family_appeal, sender_context
 from scripts.dispatch_display import findings
 from search import punctuated
 from search.polity_evidence import Sources
@@ -55,6 +55,48 @@ def replay_family_roles():
                       '李俨向苻坚求救的是他的儿子李纯。'):
             assert evaluate(wrong)['claim_status'] == 'insufficient'
         print(ref)
+
+
+def replay_sender_context():
+    folder = OUT / 'appeal-recheck'
+    row = json.loads((folder / 'result.json').read_bytes())
+    saved = json.loads((folder / 'search.json').read_bytes())['found']
+    with punctuated.connect() as lib:
+        sources = Sources(None, lib, {})
+        result = review(CASES[0], row, row['answer'], saved['hits'][:5], sources)
+        detail = result['rows'][-1]['detail']
+        assert result['claim_status'] == 'partial'
+        anchor = detail['identity']
+        assert '背苻堅就李儼' in anchor['quote'] and anchor['id'] == 'E2'
+        assert anchor['quote'] in findings(result, row['evidence'])
+        for item in (anchor, detail['evidence']):
+            block, start, end = item['focus']
+            assert sources.page(22617)[1][block]['text'][start:end] == item['quote']
+        print(anchor)
+
+        def excerpt(pid, rev, begin, sentence):
+            page, blocks = sources.page(pid)
+            assert int(page['revision_id']) == rev
+            text = blocks[1]['text']
+            a = text.index(begin)
+            b = text.index(sentence, a) + len(sentence)
+            return dict(id='X', layer='body', quote=text[a:b], ranges=[[1, a, b]])
+
+        sentence = '迥遣子質於陳，以求援。'
+        ref = excerpt(55507, 2183266, '相州總管尉遲迥', sentence)
+        other = sender_context(ref, '尉迟迥', '迥', sentence)
+        print(other)
+        block, a, b = other['focus']
+        assert sources.page(55507)[1][block]['text'][a:b] == other['quote']
+        assert '尉遲迥' in other['quote'] and 'envoy' not in other
+        for insert in ('又有張迥。', '「迥曰。」', '\n', '甲至。乙至。丙至。'):
+            changed = ref['quote'].replace(sentence, insert + sentence)
+            modified = dict(ref, quote=changed, ranges=[[1, 0, len(changed)]])
+            assert not sender_context(modified, '尉迟迥', '迥', sentence)
+        assert not sender_context(dict(ref, ranges=[[1, 0, 2], [1, 4, 6]]), '尉迟迥', '迥', sentence)
+        missing = '男生據國內城，遣子獻誠入朝求救，蓋蘇文弟淨土亦請割地降。'
+        ref = excerpt(33310, 2638640, '子男生代爲莫離支', missing)
+        assert not sender_context(ref, '泉男生', '男生', missing)
 
 
 def main():

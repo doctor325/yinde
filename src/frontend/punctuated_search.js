@@ -438,10 +438,13 @@ function desktopReadingHtml(data, back) {
   for (const row of review.rows||[]) {
     const d=row.detail;
     if (d.result==='echo') continue;
-    if (d.field==='family_appeal')
+    if (d.field==='family_appeal') {
+      const anchor=d.identity;
+      if (anchor) notes.add('<p>同段前文出现全名 '+esc(d.sender)+'。</p><blockquote>'+
+        esc(anchor.quote)+'</blockquote>'+links([anchor.id],anchor.focus));
       notes.add('<p>原文写明遣子'+esc(d.envoy)+'向'+esc(d.recipient)+'求救。「'+esc(d.short)+
         '」是否指'+esc(d.sender)+'仍需核对。</p><blockquote>'+esc(d.evidence.quote)+'</blockquote>'+links([d.evidence.id],d.evidence.focus));
-    else if (d.field==='envoy_list')
+    } else if (d.field==='envoy_list')
       notes.add('<p>原文记载'+esc(d.sender)+'派'+esc(d.envoys.join('、'))+'向'+esc(d.recipient)+'求援。'+
         (d.result==='role_mismatch'?'草稿颠倒了双方。':'草稿未列全使者。')+'</p><blockquote>'+
         esc(d.evidence.quote)+'</blockquote>'+links([d.evidence.id]));

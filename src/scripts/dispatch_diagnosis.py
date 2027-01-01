@@ -133,6 +133,43 @@ def paired_envoys(plan, body, citations, books):
     return matches[0] if len(matches) == 1 else None
 
 
+def sender_context(ref, sender, short, sentence):
+    """Locate an earlier full name in checked prose. A link is not proof of identity."""
+    text = ref['quote']
+    if (ref['layer'] != 'body' or len(ref.get('ranges', [])) != 1
+            or text.count(sentence) != 1 or not sentence.startswith(short)):
+        return None
+    block, lo, hi = ref['ranges'][0]
+    if hi - lo != len(text) or not quotes_balanced(text):
+        return None
+    end = text.index(sentence)
+    prefix = text[:end]
+    start = max(prefix.rfind('\n'), prefix.rfind('\r')) + 1
+    paragraph = prefix[start:]
+    if any(c in paragraph for c in '「」『』“”"'):
+        return None
+    spans = units(paragraph)
+    if not spans or not paragraph.endswith(('。', '！', '？', '；')) or not quotes_balanced(prefix):
+        return None
+    key = zh.to_simplified(paragraph)
+    name, given = zh.to_simplified(sender), zh.to_simplified(short)
+    if (len(key) != len(paragraph) or not given or not name.endswith(given)
+            or len(name) - len(given) not in (1, 2) or key.count(name) != 1):
+        return None
+    pos = key.index(name)
+    if len(spans) > 3 and pos < spans[-3][0]:
+        return None
+    # Reject competing occurrences. Allow a final attack on the short name
+    # immediately before the defeat, but never infer identity from it alone.
+    remaining = key[:pos] + ' ' + key[pos + len(name):]
+    if re.fullmatch(re.escape(short) + r'大?[敗败]，.*', sentence):
+        remaining = re.sub(r'(?:，|。)(?:伐|攻|围)' + re.escape(given) + r'。$', '', remaining)
+    if given in remaining:
+        return None
+    a, b = next((a, b) for a, b in spans if a <= pos < b)
+    return dict(id=ref['id'], quote=paragraph[a:b], focus=[block, lo + start + a, lo + start + b])
+
+
 def family_appeal(plan, text, citations, books):
     """Check kinship and destination in one cited paragraph, not short-name identity."""
     sender, target = plan[1]
@@ -179,6 +216,7 @@ def family_appeal(plan, text, citations, books):
                         evidence['focus'] = [block, start, start + len(sentence)]
                 matches.append(dict(result='partial', field='family_appeal', short=action[1],
                                     sender=sender, envoy=action[2], recipient=action[3],
+                                    identity=sender_context(ref, sender, action[1], sentence),
                                     evidence=evidence))
     return matches[0] if len(matches) == 1 else None
 

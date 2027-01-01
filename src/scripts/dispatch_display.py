@@ -38,6 +38,10 @@ def findings(review, evidence):
         if d['result'] in ('literal_match', 'equivalent'):
             lines.append(f"<p>{escape(row['text'])}</p>")
         elif d.get('field') == 'family_appeal':
+            anchor = d.get('identity')
+            if anchor:
+                lines.append(f"<p>同段前文出现全名 {escape(d['sender'])}。{links([anchor['id']])}</p>"
+                             f"<blockquote>{escape(anchor['quote'])}</blockquote>")
             lines.append(f"<p>原文写明遣子{escape(d['envoy'])}向{escape(d['recipient'])}求救。"
                          f"「{escape(d['short'])}」是否指{escape(d['sender'])}仍需核对。"
                          f"{links([d['evidence']['id']])}</p><blockquote>{escape(d['evidence']['quote'])}</blockquote>")
