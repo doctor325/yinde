@@ -33,6 +33,8 @@ def main(argv=None):
     parser.add_argument("--smoke-test", action="store_true", help="运行真实窗口自动验收后退出")
     parser.add_argument("--check-search", help="从真实窗口的搜索框提交一条问题后退出")
     evidence = parser.add_mutually_exclusive_group()
+    evidence.add_argument("--expected-comparison", nargs=4, metavar=("LEFT", "RIGHT", "COMMON", "DIFF"),
+                          help="定向核对两侧原句、共同字串、差异字及两次返回")
     evidence.add_argument("--expected-reading", help="检查本地释读、出处高亮和返回，填写预期引文片段")
     evidence.add_argument("--expected-reason", help="点开理由与建议，核对指定原句片段后返回")
     evidence.add_argument("--expected-instrument", help="在指定结果卡点开所用器物并核对原文，再返回搜索")
@@ -44,6 +46,8 @@ def main(argv=None):
     parser.add_argument("--require-punctuated", action="store_true", help="验收必须包含本机标点本阅读")
     parser.add_argument("--check-spelling", action="store_true", help="仅验收异写建议、出处返回及改查")
     args = parser.parse_args(argv)
+    if args.expected_comparison and (not args.check_search or not all(v.strip() for v in args.expected_comparison)):
+        parser.error("--expected-comparison 需要搜索问句与四个非空对照项")
     if args.check_spelling:
         if args.check_search is not None or args.require_semantic or args.require_punctuated or args.smoke_test:
             parser.error("--check-spelling 需单独使用")
@@ -160,7 +164,7 @@ def main(argv=None):
                               changed:box().textContent.includes('懋功'),search_ms};
                     })().catch(error=>({error:String(error)}))"""
                 elif args.check_search is not None:
-                    script = r"""(async ([query, expected, instrument, reason, appointment, reverse, parallel, reading]) => {
+                    script = r"""(async ([query, expected, instrument, reason, appointment, reverse, parallel, reading, comparison]) => {
                       const until = async (ready) => {
                         const deadline = Date.now() + 90000;
                         while (!ready()) {
@@ -193,6 +197,45 @@ def main(argv=None):
                         status: cards.length ? 'results' : box().textContent.trim()};
                       result.preview_ms = previewMs;
                       result.preview_ids = previewIds;
+                      if (comparison) {
+                        result.search_ms = Math.round(performance.now() - start);
+                        const [left,right,common,diff] = comparison;
+                        const columns = () => [...(box()?.querySelectorAll('.parallel-columns article') || [])];
+                        const sides = columns();
+                        if (sides.length !== 2) return {...result,error:'未找到两栏对读'};
+                        const [a,b] = sides.map(el=>el.getBoundingClientRect());
+                        result.widths = [a.width,b.width];
+                        result.two_columns = a.width>0 && b.width>0 && a.right<=b.left &&
+                          Math.abs(a.top-b.top)<2 && sides.every(el=>el.scrollWidth<=el.clientWidth+1);
+                        const has = (el, selector, text) => [...el.querySelectorAll(selector)]
+                          .some(node=>node.textContent.includes(text) && node.getClientRects().length);
+                        result.aligned = sides.every(el=>has(el,'.parallel-shared',common)) &&
+                          sides.some(el=>has(el,'.parallel-variant',diff));
+                        const original = location.hash;
+                        const fingerprint = () => columns().map(el=>el.innerHTML).join('');
+                        const before = fingerprint();
+                        const simplify = t => window.YindeEngine.dualText.simplify(t).text;
+                        result.visits = [];
+                        for (const [i,phrase] of [left,right].entries()) {
+                          const side = columns()[i], link = side.querySelector('a');
+                          if (!link || !side.querySelector('.parallel-text').textContent.includes(phrase))
+                            return {...result,error:'对读原句或链接缺失'};
+                          const destination = link.hash;
+                          link.click();
+                          const marks = () => [...document.querySelectorAll('.punctuated-body .punctuated-match')];
+                          const back = () => document.querySelector('#readerBack:not([hidden])');
+                          await until(()=>marks().length && back());
+                          const highlighted = marks().map(el=>el.textContent).join('');
+                          const located = location.hash===destination && simplify(highlighted).includes(simplify(phrase));
+                          back().click();
+                          await until(()=>columns().length===2);
+                          const returned = location.hash===original && fingerprint()===before &&
+                            document.querySelector('#punctuatedSearchQuery')?.value===query;
+                          result.visits.push({title:side.querySelector('h4').textContent,located,returned});
+                        }
+                        result.both_sources = result.visits.every(v=>v.located && v.returned);
+                        return result;
+                      }
                       if (reading) {
                         result.search_ms = Math.round(performance.now() - start);
                         const panel = () => box()?.querySelector('[data-reading]');
@@ -275,7 +318,7 @@ def main(argv=None):
                       }
                       return result;
                     })(""" + json.dumps([args.check_search, args.expected_chunk, args.expected_instrument, args.expected_reason,
-                                         args.expected_appointment, args.expect_reversed, args.parallel_chunk, args.expected_reading]) + ").catch(error => ({error: String(error)}))"
+                                         args.expected_appointment, args.expect_reversed, args.parallel_chunk, args.expected_reading, args.expected_comparison]) + ").catch(error => ({error: String(error)}))"
                 else:
                     script = """(async () => {
                   const until = async (predicate, timeout = 30000) => {
@@ -425,6 +468,8 @@ def main(argv=None):
                         required.add('punctuated_evidence_pipeline')
                 if args.check_search is not None:
                     required = {"expected_in_top_five", "evidence_search"}
+                    if args.expected_comparison:
+                        required.update({"two_columns", "aligned", "both_sources"})
                     if args.expected_reading:
                         required.update({"reading_match", "returned"})
                     if args.expected_reason:
@@ -482,6 +527,8 @@ def main(argv=None):
                 smoke["semantic_worker_stopped"] = False
                 smoke["completed"] = False
             report = "window-search.json" if args.check_search is not None else "window-smoke.json"
+            if args.expected_comparison:
+                report = "window-comparison.json"
             if args.expected_reading:
                 report = "window-reading.json"
             if args.check_spelling:
