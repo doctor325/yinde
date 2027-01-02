@@ -416,3 +416,11 @@ footer { font-size: 12px; margin: 0; padding: 24px; }
 .punctuated-table caption { text-align:left; margin-bottom:.5rem; white-space:pre-wrap; }
 .punctuated-source-image { max-width:100%; height:auto; vertical-align:middle; }
 .punctuated-source-image.inline { height:1.1em; width:auto; max-width:3em; object-fit:contain; }
+
+.parallel-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1.6rem; }
+.parallel-columns article { border-top:1px solid var(--line); padding-top:.85rem; overflow-wrap:anywhere; }
+.parallel-columns h4 { margin:0; color:var(--accent); font:600 1.1rem var(--serif); }
+.parallel-text { font:1.06rem/2 var(--serif); margin:.8rem 0; white-space:pre-line; }
+.parallel-shared { color:var(--accent); border-bottom:1px solid var(--accent-soft); }
+.parallel-variant { color:#734215; background:#f8e7bf; border-radius:2px; }
+@media (max-width:720px) { .parallel-columns { grid-template-columns:1fr; gap:1rem; } }

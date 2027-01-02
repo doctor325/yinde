@@ -7,7 +7,7 @@ function unifiedSearchStrategy(query, legacy) {
   if (['keyword','expanded','evidence','relation','hybrid','semantic'].includes(legacy)) return legacy;
   const text=searchSimplified(query);
   const question = /[？?]\s*$|何时|何年|何月|何日|何地|何处|为何|何故|如何|何人|何事|什么|怎么|怎样|是否|多少|几[年月日次岁]|哪里|哪儿|哪[年月日位个次些]|谁|吗\s*$/.test(text);
-  return question ? 'evidence' : 'keyword';
+  return question || comparisonTitles(query) ? 'evidence' : 'keyword';
 }
 
 function phraseOnlyInQuotes(phrase, source) {
@@ -194,8 +194,9 @@ async function punctuatedSearchView(params, revision, semantic = false) {
         }
       }
       const literalResults=literal ? '<details class="literal-search-matches"><summary>查看字面匹配</summary>'+punctuatedSearchResults(literal)+'</details>' : '';
-      const reading=window.YindeSearchStream && strategy==='evidence' && result.reading_snapshot;
-      box.innerHTML=(reading?'<section class="polity-evidence" data-reading aria-live="polite"></section>':'')+
+      const parallel=strategy==='evidence' && comparisonPanel(query,result.hits || [],hash,books);
+      const reading=!parallel?.missing && window.YindeSearchStream && strategy==='evidence' && result.reading_snapshot;
+      box.innerHTML=(parallel?.html || '')+(reading?'<section class="polity-evidence" data-reading aria-live="polite"></section>':'')+
         punctuatedSearchResults(result)+expansionNote+literalResults;
       if (reading) startDesktopReading(box.querySelector('[data-reading]'),result,current,hash);
       if (library && !expansionNote && !result.evidence_unavailable)
@@ -224,6 +225,116 @@ function punctuatedHitLink(chunk, returnTo) {
   const ranges=chunk.parts?.length>1?JSON.stringify(chunk.parts.map(p=>[p.block_index,p.start,p.end])):undefined;
   return `#/punctuated/${Number(chunk.page_id)}?${qs({block:part?.block_index,start:part?.start,end:part?.end,back:returnTo,
     ranges,rev:chunk.revision_id,sha:chunk.source_sha256})}`;
+}
+
+// Explicit two-book searches only. A chapter label is not a separate work.
+function comparisonTitles(query) {
+  const names=[...query.matchAll(/《([^《》]+)》/gu)].map(m=>m[1].split(/[·・•‧]/u)[0].trim());
+  if (names.length!==2 || !names.every(Boolean) || searchSimplified(names[0])===searchSimplified(names[1])) return null;
+  return names;
+}
+
+// Bounded longest common subsequence on original characters. Ignore punctuation
+// for alignment, never normalize characters in the displayed edition.
+function alignWitnesses(left,right) {
+  const letters=side=>side.chars.map((ch,i)=>({ch,i})).filter(x=>/[\p{L}\p{N}]/u.test(x.ch));
+  const a=letters(left), b=letters(right), width=b.length+1;
+  const dp=new Uint16Array((a.length+1)*width);
+  for (let i=a.length-1;i>=0;i--) for (let j=b.length-1;j>=0;j--) {
+    const k=i*width+j;
+    dp[k]=a[i].ch===b[j].ch ? 1+dp[k+width+1] : Math.max(dp[k+width],dp[k+1]);
+  }
+  const pairs=[];
+  let i=0,j=0;
+  while (i<a.length && j<b.length) {
+    if (a[i].ch===b[j].ch) pairs.push([i++,j++]);
+    else if (dp[(i+1)*width+j]>=dp[i*width+j+1]) i++;
+    else j++;
+  }
+  // Only consecutive runs are anchors. A lone repeated character is weak evidence.
+  const marks=[new Map(),new Map()];
+  let score=0;
+  for (let k=0;k<pairs.length;) {
+    let end=k+1;
+    while (end<pairs.length && pairs[end][0]===pairs[end-1][0]+1 && pairs[end][1]===pairs[end-1][1]+1) end++;
+    if (end-k>=2) {
+      score+=end-k;
+      for (let n=k;n<end;n++) {
+        marks[0].set(a[pairs[n][0]].i,'shared');
+        marks[1].set(b[pairs[n][1]].i,'shared');
+      }
+    }
+    k=end;
+  }
+  // A phrase may move across a neighbouring clause. Recover exact local
+  // matches independently of sequence order, without crossing punctuation.
+  const originals=[left.chars.join(''),right.chars.join('')];
+  [left,right].forEach((side,index)=>{
+    for (let n=0;n+2<side.chars.length;n++) {
+      const word=side.chars.slice(n,n+3).join('');
+      if (!/^[\p{L}\p{N}]{3}$/u.test(word) || !originals[1-index].includes(word)) continue;
+      for (let j=n;j<n+3;j++) if (!marks[index].has(j)) {
+        marks[index].set(j,'shared');
+        score+=0.5;
+      }
+    }
+  });
+  if (score<4) return null;
+  [a,b].forEach((letters,side)=>{
+    const indices=[...marks[side].keys()].sort((x,y)=>x-y);
+    for (const {i} of letters) {
+      if (i>indices[0] && i<indices.at(-1) && !marks[side].has(i)) marks[side].set(i,'variant');
+    }
+  });
+  return {score,marks};
+}
+
+function comparisonPanel(query,hits,back,books=[]) {
+  const titles=comparisonTitles(query);
+  if (!titles) return null;
+  const candidates=hits.slice(0,5).map(({chunk:c},i)=>({c,rank:i+1})).filter(({c})=>
+    c?.layer==='body' && c.parts?.length && c.text_orig && c.page_id && c.revision_id && c.source_sha256);
+  const rows=titles.map(name=>candidates.filter(({c})=>
+    [c.book_title,c.title.split('/')[0]].some(t=>t && searchSimplified(t.trim())===searchSimplified(name)))
+    .map(row=>({...row,chars:Array.from(row.c.text_orig).slice(0,512)})));
+  // Two chapter titles in one work must not block the normal reading flow.
+  if (rows.every(row=>!row.length) && books.length &&
+      !titles.some(t=>books.some(b=>searchSimplified(b.title)===searchSimplified(t)))) return null;
+  const missing=rows.some(row=>!row.length);
+  let selected=rows.map(row=>row[0]), best=null;
+  for (const a of rows[0]) for (const b of rows[1]) {
+    if (a.c.book_id===b.c.book_id) continue;
+    const aligned=alignWitnesses(a,b);
+    if (aligned && (!best || aligned.score>best.score)) {
+      selected=[a,b];
+      best=aligned;
+    }
+  }
+  if (!missing && selected[0].c.book_id===selected[1].c.book_id) return null;
+
+  function column(row,i) {
+    if (!row) return '<article><h4>《'+esc(titles[i])+'》</h4><p>前五条未见该书可定位的正文。可单独检索此书。</p></article>';
+    const {c,rank,chars}=row;
+    let text='',kind='';
+    chars.forEach((ch,j)=>{
+      const next=best?.marks[i].get(j) || '';
+      if (kind!==next || next==='variant') {
+        if (kind) text+='</span>';
+        if (next) text+='<span class="parallel-'+next+'">';
+        kind=next;
+      }
+      text+=esc(ch);
+    });
+    if (kind) text+='</span>';
+    if (chars.join('')!==c.text_orig) text+='…';
+    return '<article><h4>'+esc(c.title)+'</h4><p class="quiet">第 '+rank+' 条 · 维基文库标点本 · 修订 '+esc(c.revision_id)+
+      '</p><div class="parallel-text">'+text+'</div><a href="'+esc(punctuatedHitLink(c,back))+'">定位原文</a></article>';
+  }
+  const note=missing?'材料未齐，本次暂停双书释读。未命中不代表原书无记载。':
+    best?'<span class="parallel-shared">相同字串</span>　<span class="parallel-variant">未对齐用字</span>　按字面对齐，不能据此判定史实异同。':
+      '未找到足够的共同字串，按各书排名展示。请核对是否为同一事件。';
+  return {missing,html:'<section class="card parallel-reading"><h3>两书对读</h3><p class="quiet">前五条正文候选 · 保留原字　'+note+
+    '</p><div class="parallel-columns">'+selected.map(column).join('')+'</div></section>'};
 }
 
 function punctuatedDissuasionEvidence(hit, returnTo) {
