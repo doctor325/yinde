@@ -722,6 +722,10 @@ def read(reader, question, packet):
     who = _person_question(question)
     schema = PERSON_SCHEMA if who else SCHEMA
     system = SYSTEM + '\n' + PERSON_PROMPT if who else SYSTEM
+    return request_json(reader, system, data, schema)
+
+
+def request_json(reader, system, data, schema):
     started = time.perf_counter()
     response = reader.request('/v1/chat/completions', {
         'model': 'local', 'messages': [{'role': 'system', 'content': system},

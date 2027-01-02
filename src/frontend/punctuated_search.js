@@ -542,6 +542,19 @@ function desktopReadingHtml(data, back) {
     }).join('　');
   }
   const review=data.review, answer=data.answer;
+  if (answer.comparison) {
+    const {passages,missing}=answer.comparison;
+    const title='<strong>本地对读 · 模型选句</strong>';
+    if (!passages) return title+'<p>'+(missing?.length ?
+      '证据包缺少可核对的正文：'+missing.map(esc).join('、') : '未能选出两侧有效原句')+'，暂不比较。</p>';
+    const excerpts=passages.map(p=>'<p>'+links([p.id],p.focus)+'</p><blockquote>'+esc(p.quote)+'</blockquote>').join('');
+    const notes=['common','difference'].map((kind,i)=>{
+      const item=answer.claims.find(c=>c.kind===kind);
+      const text=item ? esc(item.text)+'　'+passages.map(p=>links([p.id],p.focus)).join('　') : '未通过引文核对';
+      return '<p><b>'+['共同点','用字差异'][i]+'</b>　'+text+'</p>';
+    }).join('');
+    return title+excerpts+notes+'<p class="quiet">只核对所选原句中的引文。释读仍为草稿，不能据此判定两书全文一致或互相矛盾。请对照上方段落。</p>';
+  }
   const heading={conflict:'回答与引用不符',partial:'部分说法有依据',insufficient:'引用不足以回答',
     unparsed:'尚无法核对这种表述',needs_review:'尚待核对',literal_match:'所核字段与原句一致',
     equivalent:'所核字段的数值一致'}[review.claim_status];
